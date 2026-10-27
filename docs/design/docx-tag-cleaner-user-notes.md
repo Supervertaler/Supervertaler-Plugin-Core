@@ -1,22 +1,47 @@
-# Supercleaner – notes for the user guide (draft)
+# SuperCleaner – notes for the user guide (draft)
 
 Running notes, written from the translator's point of view, kept up to date while
 the feature is built. When it ships, the help pages are written from this file.
 The technical design is in `docx-tag-cleaner.md`. Anything not built yet is marked
 *(planned)*.
 
+**Help pages** (Supervertaler-Help repo, docs.supervertaler.com):
+
+- **Trados:** `trados/supercleaner.md`, listed under *More Tools*. It was written
+  2026-10-27 on branch `help-supercleaner` and published ahead of the feature,
+  under a "Not released yet" notice. A hidden checklist at its top lists what to
+  settle when SuperCleaner ships. Keep it in step with this file.
+- **memoQ** *(planned)*: a page next to *The Supervertaler Editor*
+  (`memoq/prompt-editor.md`), under *Features (memoQ)*, once the editor can clean
+  files.
+
+The name is **SuperCleaner**, like SuperSearch, SuperVoice and SuperMemory. The
+retired Workbench tool spelled it "Supercleaner".
+
 ## What it is for
 
 Word documents made from PDFs (ABBYY FineReader, Acrobat, Word's own PDF import),
 and documents edited by many people, are full of invisible formatting
 differences: a slightly different character spacing here, an editing-session
-marker there. Trados and memoQ turn each of those into a tag pair. Supercleaner
+marker there. Trados and memoQ turn each of those into a tag pair. SuperCleaner
 removes them **before** the file reaches the CAT tool. You get fewer tags, cleaner
 segments and better TM matches, and the finished document looks the same as the
 original.
 
-It does what TransTools' Document Cleaner does in Word, but inside Supervertaler,
-so the file doesn't have to go through Word first.
+Background, kept low-key on purpose (a short note near the end of a page, not the
+lead):
+- Translators have cleaned Word files like this for a long time. Dave Turner's
+  CodeZapper macros came first for many, and TransTools' Document Cleaner later.
+  Both run in Word.
+- "Some CAT tools also have a setting for reducing tags in Word files, aimed mainly
+  at files converted from PDF by OCR" (Michael's wording: keep it general, name no
+  tools). On the Trados page it's fine to point
+  to Trados's own Word setting, "Skip advanced font formatting (tracking,
+  kerning, etc.)". Background for us only: CafeTran has an "Ms Word OCR" filter
+  (from a ProZ thread), and memoQ once had a DOCX import option to ignore minor
+  formatting changes (2010).
+- SuperCleaner does it as the file goes in, and checks the result against the
+  original.
 
 ## Where you find it *(planned)*
 
@@ -29,6 +54,14 @@ so the file doesn't have to go through Word first.
   without memoQ. Pick the Word file(s), clean them, check the result in Word if
   you like, then import the cleaned copy into memoQ. The cleaned copy is saved
   next to the original as `<name> (cleaned).docx`.
+- **The SuperCleaner settings page** *(planned)*, in both plugins:
+  - every option has its own tick box;
+  - each has a short explanation (a tooltip or info box) saying what it does,
+    when to use it, and whether it changes how the document looks;
+  - the invisible clean-up is on by default, and every OCR option is off.
+
+  Trados and memoQ show the same names and wording. Write the help pages' option
+  descriptions from those same texts, so the app and the docs never disagree.
 
 ## What it changes *(planned)*
 
@@ -54,7 +87,7 @@ Two levels:
 
 ## Why it is safe *(the check is built and tested; the rest is planned)*
 
-- **Your original is never touched.** Supercleaner always works on a copy.
+- **Your original is never touched.** SuperCleaner always works on a copy.
 - **Every cleaned file is checked automatically before it is used.** The
   check confirms three things:
   - the text is identical, character for character;
@@ -81,7 +114,7 @@ alone, the report says why.
 
 - Word 2007+ files (.docx, .docm, .dotx, .dotm) only. In Trados, old .doc files
   are not cleaned: Trados converts them internally, past the point where
-  Supercleaner runs.
+  SuperCleaner runs.
 - Tracked changes: decide before release whether to accept them first or to leave
   such documents untouched.
 
@@ -102,7 +135,7 @@ alone, the report says why.
   - **Speed:** a typical document is checked in a few hundredths of a second.
     The largest (75 MB) takes under 4 seconds.
 
-  Wording for the guide: "Before Supercleaner hands a file to Trados or memoQ,
+  Wording for the guide: "Before SuperCleaner hands a file to Trados or memoQ,
   it compares the cleaned file with your original, character by character. If
   anything looks different, it uses your original instead."
 - The test collection: 9,381 distinct real Word files from 15 years of past jobs

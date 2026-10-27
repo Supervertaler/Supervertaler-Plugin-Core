@@ -48,6 +48,30 @@ piece lands or a decision changes what the user sees.
   holds the cleaned copy, or the other way round. Check which file the memoQ
   structure reader (#7) opens.
 
+## Settings page (Michael's requirement, 2026-10-27)
+
+SuperCleaner gets a settings page in each plugin:
+
+- **Each option on its own**, so the user can tick or untick it.
+- **An explanation beside each one** (tooltip, info box or both): what the option
+  does, when to use it, and whether it changes visible formatting.
+
+Design consequences:
+
+- **Define the options once, in Core.** Next to `DocxTagCleaner`, each option has
+  an id, a name, a default, its explanation, and whether it's *invisible* (the
+  safety check proves the document unchanged) or *visible* (the check needs an
+  allowance for it). Both plugins draw their page from that one list, so Trados
+  and memoQ show the same names and wording, and the help pages can be written
+  from the same text.
+- **Defaults:** the invisible options on, and every OCR option off.
+- **Show which options change visible formatting**, so nobody ticks one without
+  knowing. TransTools shows a tip for the option under the cursor; that's a good
+  model, but write our own wording.
+- **Settings must reach the Trados pre-tweaker without any UI.** It runs on
+  Studio's conversion thread, so it reads them from Supervertaler's settings
+  file.
+
 ## Trados: cleaning during file conversion
 
 Found with REA on 2026-10-27, by static inspection of Studio 2024 (Studio18).
