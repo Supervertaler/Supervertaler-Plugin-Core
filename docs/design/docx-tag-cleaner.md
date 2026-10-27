@@ -6,6 +6,10 @@ later (see the end).
 
 Written 2026-10-27 from the TransTools for Word 2.22 source.
 
+**User-facing notes:** `docx-tag-cleaner-user-notes.md` describes the feature
+from the translator's side, as the source for the help pages. Update it whenever a
+piece lands or a decision changes what the user sees.
+
 ## Source and licence
 
 - The Document Cleaner lives in the VBA project of
@@ -303,6 +307,72 @@ If any text uses Word 2010 Text Effects (glow, reflection, 3-D, …), TransTools
 skips the run-merging step, because Word's reset would corrupt them. At XML
 level they're just `w14:*` children of `w:rPr` and survive merging as long as
 they're compared and copied like any other property.
+
+## The safety check (`DocxEquivalence`, built 2026-10-27)
+
+`core/src/DocxEquivalence.cs`. `DocxEquivalence.Compare(original, cleaned)`
+decides whether the cleaned file still looks exactly like the original. **The
+cleaner must run it on every result and use the original whenever the answer is
+not `Equivalent`**, including when the check reports an error.
+
+What it compares:
+
+- **Story parts** (main document, headers, footers, footnotes, endnotes,
+  comments, found by content type) are read as a stream of tokens: paragraph and
+  table properties, text with its run properties, tabs and breaks, field codes,
+  bookmarks, hyperlinks, drawings and equations. Text with identical run
+  properties is joined first. A run split or joined is therefore the same
+  document; one character moved across a formatting boundary is not. Text-box
+  paragraphs are compared in place.
+- **Ignored as bookkeeping:**
+  - `w:rsid*` and `w14:paraId`/`textId` attributes;
+  - `w:proofErr` and `w:lastRenderedPageBreak`;
+  - the order of the settings inside a property container (`rPr`, `pPr`,
+    `tblPr`, …);
+  - how on/off values are spelled.
+- **Strict everywhere else:**
+  - run properties are compared as written;
+  - unknown elements are compared exactly;
+  - lists whose order means something (column widths, columns, tab stops) keep
+    their order;
+  - every other part must be byte-identical.
+- **Memory** is bounded by the largest paragraph. Both files are streamed in
+  lockstep, so it runs inside 32-bit Studio.
+
+**What the cleaner must respect as a result:**
+- Touch only runs in normal positions: direct children of a paragraph or of a
+  hyperlink/field/insertion wrapper.
+- Never touch anything inside a property element or inside an opaque element.
+- Leave every non-story part byte for byte.
+- Write run properties exactly as they were. The check is strict about
+  representation: it doesn't resolve style inheritance, so an explicit value
+  equal to an inherited one counts as a change. The opt-in OCR options will
+  need explicit allowances added to the check, one per option, when they are
+  built.
+
+**Corpus results** (`core/tools/CleanerCorpus`, against the 9,381 distinct real
+documents in `D:\SvCleanerCorpus`; reports there, counts only):
+
+| Pass | Result |
+|---|---|
+| identity (each file against itself) | 9,378 of 9,381 equivalent. The 3 others have genuinely malformed XML (truncated file, mismatched tags, garbage at the start; confirmed by expat too) and are refused, so a cleaner passes them through. All 42 non-.docx/protected files are refused. |
+| benign (every well-formed run split at a random point, rsids and spelling markers added, every story part re-serialised) | 9,324 of 9,336 equivalent (in 9,318 of them, runs really were split). The 12 others are the one producer's malformed files (see below): refused, so not cleaned, never wrong. The 3 broken files can't be mutated. |
+| damage (13 kinds of real change planted one at a time, on all 763 dirty files plus a fixed random 1,500 others) | **20,407 of 20,407 caught, 0 missed.** Every kind at 100%, including one character moved across a formatting boundary (1,709 of 1,709). |
+
+**Speed:** median 31 ms per document, 99% under 1.5 s. The 74.5 MB largest file
+takes 3.7 s as a 32-bit process. The slowest file is a 37 MB OCR `document.xml`
+with 6,808 vector shapes: 7.5 s, 32-bit, serial. Scale: tested on 9,381 files
+up to 91,000 paragraphs, 85,000 runs and 75 MB.
+
+**What the real files taught the checker:**
+- **Some producers type the main document through the content-type Default for
+  `.xml`, not an Override.** 35 files.
+- **Some write `\` in part names.** About 140 files. The old code silently fell
+  back to byte comparison for them.
+- **One producer leaves `w:tblGrid` or `w:pPr` open around table rows or runs.**
+  Twelve files. Inside such a container nothing is reordered, so the checker
+  refuses any change there, and those files are not cleaned.
+- **`w:tblGrid` must never be sorted**, or swapped column widths would pass.
 
 ## Implementation notes (design choices, not TransTools behaviour)
 

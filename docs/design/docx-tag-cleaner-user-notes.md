@@ -1,0 +1,112 @@
+# Supercleaner – notes for the user guide (draft)
+
+Running notes, written from the translator's point of view, kept up to date while
+the feature is built. When it ships, the help pages are written from this file.
+The technical design is in `docx-tag-cleaner.md`. Anything not built yet is marked
+*(planned)*.
+
+## What it is for
+
+Word documents made from PDFs (ABBYY FineReader, Acrobat, Word's own PDF import),
+and documents edited by many people, are full of invisible formatting
+differences: a slightly different character spacing here, an editing-session
+marker there. Trados and memoQ turn each of those into a tag pair. Supercleaner
+removes them **before** the file reaches the CAT tool. You get fewer tags, cleaner
+segments and better TM matches, and the finished document looks the same as the
+original.
+
+It does what TransTools' Document Cleaner does in Word, but inside Supervertaler,
+so the file doesn't have to go through Word first.
+
+## Where you find it *(planned)*
+
+- **Supervertaler for Trados:** a setting, **off by default**. When it is on,
+  every Word file (.docx) you add to a project is cleaned on the way in. There's
+  nothing to click per file. Trados stores and translates the cleaned version,
+  and the translated file you deliver is built from it. Your original file on
+  disk is never changed.
+- **Supervertaler for memoQ:** in the Supervertaler for memoQ editor, which runs
+  without memoQ. Pick the Word file(s), clean them, check the result in Word if
+  you like, then import the cleaned copy into memoQ. The cleaned copy is saved
+  next to the original as `<name> (cleaned).docx`.
+
+## What it changes *(planned)*
+
+Two levels:
+
+1. **Invisible clean-up (always on).** Only changes that cannot alter how the
+   document looks or prints. Mainly it joins pieces of text whose formatting is
+   already identical, which Word often stores as separate pieces. It also removes
+   Word's internal bookkeeping (editing-session IDs, spelling-check markers).
+   Most of the tag savings come from this level.
+2. **OCR clean-up (each option off unless you tick it).** For documents converted
+   from PDF, where the formatting is junk anyway. These options do change the
+   formatting, slightly and on purpose:
+   - reset character spacing, scaling, kerning and position;
+   - remove text and paragraph shading;
+   - remove text highlighting;
+   - change black text to "automatic" (skipped where the text sits on a dark
+     background, where automatic would turn it white);
+   - remove unneeded bookmarks;
+   - use one font, size or colour per paragraph when the differences are tiny;
+   - turn Symbol/Wingdings characters into normal Unicode characters;
+   - turn superscript 2 and 3 into ² and ³.
+
+## Why it is safe *(the check is built and tested; the rest is planned)*
+
+- **Your original is never touched.** Supercleaner always works on a copy.
+- **Every cleaned file is checked automatically before it is used.** The
+  check confirms three things:
+  - the text is identical, character for character;
+  - every character has the same final formatting as before, apart from the OCR
+    options you chose;
+  - the same paragraphs, tables, images, footnotes, fields and links are all
+    there.
+
+  If anything else would change, the cleaned copy is thrown away, the original
+  is used as it is, and you get a note saying which paragraph caused it.
+- **A failure never blocks your work.** If cleaning fails for any reason, the
+  file goes into Trados or memoQ exactly as it was.
+- **You can look for yourself.**
+  - Trados: the editor's Preview, or File → Save Target As, opened in Word.
+  - memoQ: open the cleaned copy in Word before importing it.
+
+## What you see afterwards *(planned)*
+
+A short report per file, for example: "1,240 text pieces joined into 310;
+45 bookmarks removed; 0 paragraphs left as they were". If paragraphs were left
+alone, the report says why.
+
+## Limits *(planned)*
+
+- Word 2007+ files (.docx, .docm, .dotx, .dotm) only. In Trados, old .doc files
+  are not cleaned: Trados converts them internally, past the point where
+  Supercleaner runs.
+- Tracked changes: decide before release whether to accept them first or to leave
+  such documents untouched.
+
+## Facts established so far (for the "how it works" page)
+
+- 2026-10-27: the Trados route works in Trados Studio 2022, 2024 and 2026. A
+  prototype cleaned a file as it was added to a project, with no Supervertaler
+  window open. Studio previewed it normally, the translated file was built from
+  the cleaned copy, and it opened cleanly in Word.
+- 2026-10-27: the safety check is built, and tested on all 9,381 real documents
+  plus 20,407 deliberately damaged copies:
+  - **Every planted change was caught**, down to a single character moved out
+    of a bold word.
+  - **Harmless rearrangements passed** in all but 12 files. Those 12 come from
+    one program that writes malformed Word files; the check refuses them, so
+    they would go into the CAT tool unchanged. Three genuinely corrupt files are
+    refused too.
+  - **Speed:** a typical document is checked in a few hundredths of a second.
+    The largest (75 MB) takes under 4 seconds.
+
+  Wording for the guide: "Before Supercleaner hands a file to Trados or memoQ,
+  it compares the cleaned file with your original, character by character. If
+  anything looks different, it uses your original instead."
+- The test collection: 9,381 distinct real Word files from 15 years of past jobs
+  (11,614 before removing duplicates), 763 of them still full of tag-causing
+  formatting. On top of that come fresh conversions of 40 PDFs and a TransTools
+  comparison set of 20 files. The finished cleaner has to pass the safety check on
+  all of them. Only counts are recorded, never document content.
