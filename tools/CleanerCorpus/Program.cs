@@ -31,7 +31,9 @@ namespace Supervertaler.Core.CleanerCorpus
         {
             if (args.Length >= 4 && args[0] == "diagnose")
                 return Diagnose(args[1], args[2], args.Skip(3).ToArray());
-            if (args.Length < 2 || !new[] { "identity", "benign", "damage" }.Contains(args[0]))
+            if (args.Length >= 5 && args[0] == "write")
+                return Write(args[1], args[2], args[3], args.Skip(4).ToArray());
+            if (args.Length < 2 || !new[] { "identity", "benign", "damage", "clean" }.Contains(args[0]))
             {
                 Console.Error.WriteLine("usage: CleanerCorpus <identity|benign|damage> <collection folder> [--sample N] [--serial] [--largest N]");
                 return 2;
@@ -103,13 +105,44 @@ namespace Supervertaler.Core.CleanerCorpus
                 if (path == null) { Console.WriteLine(id + ": not found"); continue; }
                 var original = File.ReadAllBytes(path);
                 var changed = test == "benign" ? Mutate(original, Benign(id))
+                    : test == "clean" ? Cleaned(original)
                     : Damages.First(d => d.Name == test).Apply(original, new Random(id.GetHashCode() ^ test.GetHashCode()));
+                // SV_DIAGNOSE_OUT=<folder> keeps the changed file for a closer look (it holds document text).
+                var keep = Environment.GetEnvironmentVariable("SV_DIAGNOSE_OUT");
+                if (!string.IsNullOrEmpty(keep)) File.WriteAllBytes(Path.Combine(keep, id + "-" + test + ".docx"), changed);
                 var c = DocxEquivalence.Compare(new MemoryStream(original), new MemoryStream(changed));
                 Console.WriteLine($"{id} {test}: {(c.Equivalent ? "same" : "different")} {Redact(c.Error ?? "")}");
                 foreach (var d in c.Differences)
                     Console.WriteLine($"  {d.Part} p{d.Paragraph} {d.Kind}: {Redact(d.Detail)}");
             }
             return 0;
+        }
+
+        /// <summary>
+        /// write &lt;collection&gt; &lt;option,option|none&gt; &lt;outDir&gt; &lt;id...&gt;: cleans with just those
+        /// options, through the safe entry point, into outDir\&lt;id&gt;.docx - to see which option
+        /// a difference found elsewhere (in Word, in Trados) comes from.
+        /// </summary>
+        private static int Write(string root, string optionList, string outDir, string[] ids)
+        {
+            var options = new HashSet<string>(optionList == "none" ? new string[0] : optionList.Split(','), StringComparer.Ordinal);
+            Directory.CreateDirectory(outDir);
+            foreach (var id in ids)
+            {
+                var path = Groups.Select(g => Path.Combine(root, g, id + ".docx")).FirstOrDefault(File.Exists);
+                if (path == null) { Console.WriteLine(id + ": not found"); continue; }
+                var r = DocxTagCleaner.CleanFile(path, Path.Combine(outDir, id + ".docx"), options);
+                Console.WriteLine($"{id}: {(r.Cleaned ? "cleaned" : "original kept: " + r.Reason)}, runs {r.RunsBefore} -> {r.RunsAfter}");
+            }
+            return 0;
+        }
+
+        /// <summary>The cleaner's own output, before its safety check decides whether to keep it.</summary>
+        private static byte[] Cleaned(byte[] original)
+        {
+            var output = new MemoryStream();
+            DocxTagCleaner.Clean(new MemoryStream(original, false), output, DocxTagCleaner.DefaultOptions());
+            return output.ToArray();
         }
 
         /// <summary>Hides document text inside '…' quotes and attribute values that could carry it.</summary>
@@ -147,6 +180,7 @@ namespace Supervertaler.Core.CleanerCorpus
         {
             var id = Path.GetFileNameWithoutExtension(path);
             var bytes = new FileInfo(path).Length;
+            if (mode == "clean") return new[] { CleanOne(id, group, bytes, path) };
             byte[] original;
             try { original = File.ReadAllBytes(path); }
             catch (Exception ex) { return new[] { new Row { Id = id, Group = group, Bytes = bytes, Test = mode, Expected = "same", Outcome = "error", Error = ex.Message } }; }
@@ -177,6 +211,51 @@ namespace Supervertaler.Core.CleanerCorpus
             }
         }
 
+        /// <summary>
+        /// The cleaner through its safe entry point, as a plugin will call it. Dirty files'
+        /// outputs are kept in cleaned\dirty\ for measuring tags and opening in Word.
+        /// </summary>
+        private static Row CleanOne(string id, string group, long bytes, string path)
+        {
+            var root = Path.GetDirectoryName(Path.GetDirectoryName(path));
+            string output;
+            if (group == "dirty")
+            {
+                Directory.CreateDirectory(Path.Combine(root, "cleaned", "dirty"));
+                output = Path.Combine(root, "cleaned", "dirty", id + ".docx");
+            }
+            else
+            {
+                output = Path.Combine(Path.GetTempPath(), "sv-clean-" + id + "-" + Guid.NewGuid().ToString("N") + ".docx");
+            }
+            var row = new Row { Id = id, Group = group, Bytes = bytes, Test = "clean", Expected = group == "odd" ? "original" : "cleaned" };
+            try
+            {
+                var r = DocxTagCleaner.CleanFile(path, output, DocxTagCleaner.DefaultOptions());
+                row.Outcome = r.Cleaned ? "cleaned" : "original";
+                row.Kind = r.Reason == null ? "" : r.Reason.Split('(')[0].Trim();
+                row.Error = r.Reason ?? "";
+                row.RunsA = r.RunsBefore;
+                row.RunsB = r.RunsAfter;
+                row.Ms = r.Milliseconds;
+                if (!r.Cleaned && !File.ReadAllBytes(output).SequenceEqual(File.ReadAllBytes(path)))
+                {
+                    row.Outcome = "BROKEN FALL-BACK";
+                    row.Error = "the output is not the original";
+                }
+            }
+            catch (Exception ex)
+            {
+                row.Outcome = "threw";
+                row.Error = ex.GetType().Name + ": " + ex.Message;
+            }
+            finally
+            {
+                if (group != "dirty") File.Delete(output);
+            }
+            return row;
+        }
+
         private static Row Check(string id, string group, long bytes, string test, string expected, byte[] a, byte[] b)
         {
             var sw = Stopwatch.StartNew();
@@ -203,6 +282,20 @@ namespace Supervertaler.Core.CleanerCorpus
                 sb.AppendLine($"  {test,-22} applied {applied.Count,6}  as expected {expected,6}  WRONG {applied.Count - expected,4}"
                     + $"  not applicable {t.Count - applied.Count,5}"
                     + (applied.Any(r => r.Kind != "") ? "  kinds: " + string.Join(", ", applied.Where(r => r.Kind != "").GroupBy(r => r.Kind).Select(g => g.Key + " " + g.Count())) : ""));
+            }
+            if (mode == "clean")
+            {
+                foreach (var g in rows.GroupBy(r => r.Group).OrderBy(g => g.Key, StringComparer.Ordinal))
+                {
+                    var cleaned = g.Where(r => r.Outcome == "cleaned").ToList();
+                    long before = cleaned.Sum(r => (long)r.RunsA), after = cleaned.Sum(r => (long)r.RunsB);
+                    var perFile = cleaned.Where(r => r.RunsA > 0).Select(r => 1.0 - (double)r.RunsB / r.RunsA).OrderBy(x => x).ToList();
+                    sb.AppendLine($"  {g.Key,-6} files {g.Count(),5}  cleaned {cleaned.Count,5}  original kept {g.Count(r => r.Outcome == "original"),4}"
+                        + (cleaned.Count > 0 ? $"  runs {before:N0} -> {after:N0} ({100.0 * (before - after) / Math.Max(1, before):F1}% fewer)"
+                            + $"  per file: median {100 * perFile[perFile.Count / 2]:F0}% fewer, top tenth {100 * perFile[(int)(perFile.Count * 0.9)]:F0}%+" : ""));
+                    foreach (var reason in g.Where(r => r.Outcome == "original").GroupBy(r => r.Kind).OrderByDescending(x => x.Count()))
+                        sb.AppendLine($"           original kept: {reason.Count(),4}  {reason.Key}");
+                }
             }
             var timed = rows.Where(r => r.Outcome != "n/a").OrderBy(r => r.Ms).ToList();
             if (timed.Count > 0)
@@ -258,6 +351,20 @@ namespace Supervertaler.Core.CleanerCorpus
         /// <summary>A change to a package: gets each story part's XML (or null to keep it) and may replace other parts' bytes.</summary>
         private delegate bool Change(string part, bool isStory, ref XDocument xml, ref byte[] raw);
 
+        /// <summary>
+        /// A story part with every name's prefix noted, as the cleaner reads it: XDocument alone
+        /// re-prefixes names in files that bind two prefixes to one namespace, which the checker
+        /// (rightly - Trados cares) counts as a change, so a "benign" mutation would not be benign.
+        /// </summary>
+        private static XDocument LoadKeepingPrefixes(byte[] raw)
+        {
+            using (var r = XmlReader.Create(new MemoryStream(raw, false), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit }))
+            {
+                r.MoveToContent();
+                return new XDocument(DocxTagCleaner.Load(r));
+            }
+        }
+
         /// <summary>Copies the package, applying the change; null when it changed nothing.</summary>
         private static byte[] Mutate(byte[] docx, Change change)
         {
@@ -275,14 +382,19 @@ namespace Supervertaler.Core.CleanerCorpus
                     using (var m = new MemoryStream()) { s.CopyTo(m); raw = m.ToArray(); }
                     XDocument xml = null;
                     bool isStory = stories.Contains(PartName(entry));
-                    if (isStory) xml = XDocument.Load(new MemoryStream(raw), LoadOptions.PreserveWhitespace);
+                    if (isStory) xml = LoadKeepingPrefixes(raw);
                     var before = raw;
                     if (change(entry.FullName, isStory, ref xml, ref raw)) changed = true;
                     if (isStory && xml != null)
                     {
+                        // Written the way the cleaner writes: the original prolog as bytes, then the
+                        // content with each name's prefix and the part's spelling of quotes.
                         var m = new MemoryStream();
-                        using (var w = XmlWriter.Create(m, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = false }))
-                            xml.Save(w);
+                        var prolog = DocxTagCleaner.Prolog(new MemoryStream(before, false));
+                        m.Write(prolog, 0, prolog.Length);
+                        var spelling = DocxTagCleaner.Spelling.Of(new MemoryStream(before, false));
+                        using (var w = XmlWriter.Create(m, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = false, OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.Entitize }))
+                            DocxTagCleaner.Write(xml.Root, w, spelling);
                         raw = m.ToArray();
                     }
                     using (var d = dst.CreateEntry(entry.FullName, CompressionLevel.Fastest).Open())

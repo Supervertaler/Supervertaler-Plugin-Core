@@ -26,7 +26,9 @@ namespace Supervertaler.Core.Tests
 
         private const string Styles = "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:docDefaults/></w:styles>";
 
-        private static byte[] Docx(string body, string header = null, string styles = Styles, string extraPart = null)
+        private const string Declaration = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>";
+
+        private static byte[] Docx(string body, string header = null, string styles = Styles, string extraPart = null, string declaration = Declaration)
         {
             var types = new StringBuilder(
                 "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
@@ -41,7 +43,7 @@ namespace Supervertaler.Core.Tests
             using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, true))
             {
                 Add(zip, "[Content_Types].xml", types.ToString());
-                Add(zip, "word/document.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document " + Namespaces + "><w:body>" + body + "</w:body></w:document>");
+                Add(zip, "word/document.xml", declaration + "<w:document " + Namespaces + "><w:body>" + body + "</w:body></w:document>");
                 Add(zip, "word/styles.xml", styles);
                 if (header != null) Add(zip, "word/header1.xml", "<w:hdr " + Namespaces + ">" + header + "</w:hdr>");
                 if (extraPart != null) Add(zip, extraPart, "<x/>");
@@ -187,6 +189,56 @@ namespace Supervertaler.Core.Tests
             var original = Docx(P(TextBox(P(R("x")))));
             var resized = Docx(P(TextBox(P(R("x"))).Replace("cx=\"10\"", "cx=\"20\"")));
             Caught(original, resized, "structure", "a drawing resized");
+        }
+
+        public static void BookkeepingInsideAnEquation_Passes()
+        {
+            const string m = "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"";
+            string Equation(string extra) => "<m:oMathPara " + m + "><m:oMath><m:r>" + extra + "<m:t>x</m:t></m:r></m:oMath></m:oMathPara>";
+            Same(Docx(P(Equation("<w:lastRenderedPageBreak/><w:proofErr w:type=\"spellStart\"/>"))), Docx(P(Equation(""))), "bookkeeping removed inside an equation");
+            Caught(Docx(P(Equation(""))), Docx(P(Equation("").Replace(">x<", ">y<"))), "structure", "an equation changed");
+        }
+
+        public static void EmptyRunProperties_Pass()
+        {
+            // <w:rPr/> and no w:rPr both mean "no direct formatting" (three real files mix them).
+            Same(Docx(P("<w:r><w:t>a</w:t></w:r><w:r><w:rPr/><w:t>b</w:t></w:r><w:r><w:rPr w:rsidR=\"00A1\"></w:rPr><w:t>c</w:t></w:r>")),
+                Docx(P("<w:r><w:t>abc</w:t></w:r>")), "empty w:rPr joined with none");
+        }
+
+        public static void ChangedPrefix_IsCaught()
+        {
+            // Two prefixes bound to one namespace are the same name to XML, not to Trados: it
+            // skipped every drawing whose mc: had become ve:, with the text inside it.
+            const string both = "xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" " +
+                                "xmlns:ve=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"";
+            string Drawing(string prefix) => "<w:r><" + prefix + ":AlternateContent " + both + "><" + prefix + ":Fallback><w:t>x</w:t></" +
+                                             prefix + ":Fallback></" + prefix + ":AlternateContent></w:r>";
+            var original = Docx(P(R("a") + R("b") + Drawing("mc")));
+            Caught(original, Docx(P(R("a") + R("b") + Drawing("ve"))), "structure", "mc: rewritten as ve:");
+            Same(original, Docx(P(R("ab") + Drawing("mc"))), "runs joined, prefixes kept");
+        }
+
+        public static void ChangedCharacterSpelling_IsCaught()
+        {
+            // &quot; and " are the same character to XML. Trados reads hyperlink field codes raw:
+            // HYPERLINK &quot;url&quot; showed as 10 characters more than HYPERLINK "url".
+            string Field(string q) => "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> HYPERLINK " + q + "http://x" + q +
+                                      " </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+            var original = Docx(P(Field("&quot;")));
+            Caught(original, Docx(P(Field("\""))), "structure", "&quot; written as \"");
+            Caught(Docx(P(R("a&#160;b"))), Docx(P(R("a b"))), "structure", "&#160; written as the character itself");
+            Same(original, Docx(P(Field("&quot;"))), "same spelling");
+        }
+
+        public static void ChangedProlog_IsCaught()
+        {
+            // A story part that lost its XML declaration (or byte-order mark) still opens in Word,
+            // but Trados extracted less hyperlink text from it and added tags.
+            var original = Docx(P(R("a")), declaration: "﻿" + Declaration + "\r\n");
+            Caught(original, Docx(P(R("a")), declaration: ""), "structure", "declaration dropped");
+            Caught(original, Docx(P(R("a")), declaration: Declaration + "\r\n"), "structure", "byte-order mark dropped");
+            Same(original, Docx(P(R("a")), declaration: "﻿" + Declaration + "\r\n"), "same prolog");
         }
 
         public static void HeaderChange_IsCaught()

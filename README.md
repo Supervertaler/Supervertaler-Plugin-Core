@@ -26,6 +26,8 @@ already paid for once, with SQLite.
 | `SupervertalerPaths` | The one folder every Supervertaler product shares. |
 | `SupervertalerLicence`, `LicenceState` | The one licence every Supervertaler product shares: trial, activation, validation. One licence per computer, safe with several products open at once. No UI. |
 | `DocxEquivalence` | Whether a cleaned .docx still looks exactly like its original: the safety check for the tag cleaner (`docs/design/docx-tag-cleaner.md`). `tools/CleanerCorpus` runs it over a local collection of real documents. |
+| `DocxTagCleaner` | SuperCleaner's invisible clean-up: joins runs with identical formatting and removes Word's bookkeeping, then proves the result with `DocxEquivalence` - or hands back the original. `Options` describes each option for a settings page. |
+| `XmlSpelling` | How an XML part spells characters XML allows two ways (`&quot;` or `"`, ...): the cleaner writes them the same way, the check proves it did. |
 
 Deliberately UI-free and CAT-tool-free: nothing here references WinForms, `Sdl.*`
 or `MemoQ.*`. That is the boundary — if a change to this repo needs one of those,

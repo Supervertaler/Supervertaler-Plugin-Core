@@ -326,6 +326,13 @@ trick taken from the OmegaT DOCX how-to). My guess is that this mainly strips
 revision-session IDs. The DOCX equivalent would be removing `w:rsid*`
 attributes, `w:proofErr` and `w:lastRenderedPageBreak`. Not verified.
 
+**Measured 2026-10-28: Trados already does both.** Its Word filter merges
+neighbouring runs whose formatting is identical and ignores Word's bookkeeping,
+so for Trados this step on its own saves no tags. The tag savings in Trados
+have to come from the options above, which make runs identical; Trados then
+merges them itself. See "The invisible clean-up" below for the numbers. memoQ
+is not measured yet.
+
 ### Check for unsupported formatting
 If any text uses Word 2010 Text Effects (glow, reflection, 3-D, …), TransTools
 skips the run-merging step, because Word's reset would corrupt them. At XML
@@ -350,15 +357,23 @@ What it compares:
   paragraphs are compared in place.
 - **Ignored as bookkeeping:**
   - `w:rsid*` and `w14:paraId`/`textId` attributes;
-  - `w:proofErr` and `w:lastRenderedPageBreak`;
+  - `w:proofErr` and `w:lastRenderedPageBreak`, wherever they are (an equation
+    can hold one too);
   - the order of the settings inside a property container (`rPr`, `pPr`,
     `tblPr`, …);
-  - how on/off values are spelled.
+  - how on/off values are spelled;
+  - an empty `w:rPr`, which means the same as none.
 - **Strict everywhere else:**
   - run properties are compared as written;
   - unknown elements are compared exactly;
   - lists whose order means something (column widths, columns, tab stops) keep
     their order;
+  - **every element and attribute keeps the prefix it was written with**
+    (added 2026-10-28). To XML, `mc:` and `ve:` bound to the same namespace are
+    the same name. To Trados they are not: see "What the CAT tools taught us"
+    below. A second, independent pass over each story part records, per name, the
+    prefixes in document order with repeats collapsed, so joined runs (`w:r` is
+    still just "w") pass and any re-prefixing fails;
   - every other part must be byte-identical.
 - **Memory** is bounded by the largest paragraph. Both files are streamed in
   lockstep, so it runs inside 32-bit Studio.
@@ -366,8 +381,11 @@ What it compares:
 **What the cleaner must respect as a result:**
 - Touch only runs in normal positions: direct children of a paragraph or of a
   hyperlink/field/insertion wrapper.
-- Never touch anything inside a property element or inside an opaque element.
+- Never touch anything inside a property element or inside an opaque element,
+  apart from removing bookkeeping (which the check ignores everywhere).
 - Leave every non-story part byte for byte.
+- Keep how the part is written, not only what it means: every prefix, the byte-
+  order mark and XML declaration, and each character's spelling.
 - Write run properties exactly as they were. The check is strict about
   representation: it doesn't resolve style inheritance, so an explicit value
   equal to an inherited one counts as a change. The opt-in OCR options will
@@ -380,13 +398,15 @@ documents in `D:\SvCleanerCorpus`; reports there, counts only):
 | Pass | Result |
 |---|---|
 | identity (each file against itself) | 9,378 of 9,381 equivalent. The 3 others have genuinely malformed XML (truncated file, mismatched tags, garbage at the start; confirmed by expat too) and are refused, so a cleaner passes them through. All 42 non-.docx/protected files are refused. |
-| benign (every well-formed run split at a random point, rsids and spelling markers added, every story part re-serialised) | 9,324 of 9,336 equivalent (in 9,318 of them, runs really were split). The 12 others are the one producer's malformed files (see below): refused, so not cleaned, never wrong. The 3 broken files can't be mutated. |
-| damage (13 kinds of real change planted one at a time, on all 763 dirty files plus a fixed random 1,500 others) | **20,407 of 20,407 caught, 0 missed.** Every kind at 100%, including one character moved across a formatting boundary (1,709 of 1,709). |
+| benign (every well-formed run split at a random point, rsids and spelling markers added, every story part re-serialised) | 9,324 of 9,336 equivalent (in 9,318 of them, runs really were split). The 12 others are the one producer's malformed files (see below): refused, so not cleaned, never wrong. The 3 broken files can't be mutated. **Re-run 2026-10-28 with the stricter check** (prefixes, prolog, spellings), the mutation now written the way the cleaner writes: 9,313 of 9,336. The 11 new refusals are exactly the files the cleaner is refused on too, parts that spell one character two ways; no new false alarms. |
+| damage (13 kinds of real change planted one at a time, on all 763 dirty files plus a fixed random 1,500 others) | **20,407 of 20,407 caught, 0 missed.** Every kind at 100%, including one character moved across a formatting boundary (1,709 of 1,709). Re-run 2026-10-28 with the stricter check: again 20,407 of 20,407. |
 
 **Speed:** median 31 ms per document, 99% under 1.5 s. The 74.5 MB largest file
 takes 3.7 s as a 32-bit process. The slowest file is a 37 MB OCR `document.xml`
 with 6,808 vector shapes: 7.5 s, 32-bit, serial. Scale: tested on 9,381 files
-up to 91,000 paragraphs, 85,000 runs and 75 MB.
+up to 91,000 paragraphs, 85,000 runs and 75 MB. With the prefix and spelling
+passes added (2026-10-28), each story part is read three times: median 55 ms
+per document, 99 % under 1.7 s (64-bit, parallel).
 
 **What the real files taught the checker:**
 - **Some producers type the main document through the content-type Default for
@@ -397,6 +417,116 @@ up to 91,000 paragraphs, 85,000 runs and 75 MB.
   Twelve files. Inside such a container nothing is reordered, so the checker
   refuses any change there, and those files are not cleaned.
 - **`w:tblGrid` must never be sorted**, or swapped column widths would pass.
+- **Equivalent to Word is not equivalent to Trados** (2026-10-28). The first
+  cleaner rewrote `mc:` as `ve:` in files that bind both; the check, comparing
+  by namespace, passed it, and Trados stopped seeing the text in those
+  drawings. The check now also compares prefixes, the bytes before the root
+  element and the spelling of every character, and the cleaner's tests include
+  a Trados extraction comparison.
+- **Some producers spell one character two ways in the same part** (35
+  `&quot;` and 2 literal `"`; 373 literal tabs and 372 `&#x09;`), about 11
+  files. The cleaner writes one form per character, so the check refuses them.
+- **Joining runs removes attribute values, never text.** Duplicate formatting
+  goes with the joined runs, so references inside formatting (one producer
+  writes font names as `&amp;quot;Calibri&amp;quot;`) are compared as a set of
+  forms, while text references are counted exactly.
+
+## The invisible clean-up (`DocxTagCleaner`, built 2026-10-28)
+
+`core/src/DocxTagCleaner.cs`, with `core/src/XmlSpelling.cs`. Two options, both
+on by default, both proven invisible by the safety check:
+
+- **Join text with identical formatting** (`join-runs`): neighbouring runs
+  whose `w:rPr` is identical as written (prefixes included, rsids ignored, an
+  empty `w:rPr` the same as none). This happens directly in a paragraph; inside
+  hyperlinks, simple fields, tracked changes, content controls and the like;
+  and in text-box paragraphs. Only runs holding text, tabs and breaks of one
+  kind are joined (`w:t` with `w:t`, `w:instrText` with `w:instrText`).
+- **Remove Word's bookkeeping** (`remove-bookkeeping`): `w:rsid*` attributes,
+  `w:proofErr`, `w:lastRenderedPageBreak`.
+
+`DocxTagCleaner.CleanFile` is the only public entry point. It cleans into the
+output file, runs `DocxEquivalence.Compare` on the result, and on any
+difference, error or exception writes an exact copy of the original instead.
+`Options` describes both for the settings page (name, explanation, on by
+default, changes appearance: no).
+
+**Rules the real files forced** (each has a unit test, written failing first):
+
+| Rule | What happened without it |
+|---|---|
+| Write line breaks and tabs in attribute values as references (`NewLineHandling.Entitize`) | Picture alt text and old VML shape data had their line breaks turned into spaces. The check caught it in 1,954 files. |
+| Keep every element's and attribute's **prefix** exactly | Files that bind both `mc:` and `ve:` to one namespace came out all `ve:`. Word didn't mind and **the check passed**, but Trados no longer recognised those drawings and silently dropped their text (one file lost 5,035 characters: text in grouped shapes and headers). |
+| Copy the **byte-order mark and XML declaration** as bytes | `XmlWriter` dropped the declaration. No harm found in Trados, but it's a change the check now refuses. |
+| Keep each character's **spelling** (`&quot;` or `"`, `&#10;` or `&#xA;`, a literal `>`, …), learned per part, separately for text and attribute values | Trados reads hyperlink field codes raw: `HYPERLINK &quot;url&quot;` showed 10 characters longer than `HYPERLINK "url"`. 5 files. |
+| Leave **hidden text** (`w:vanish`, `w:specVanish`, `w:webHidden`) alone | Trados makes neighbouring hidden runs one placeholder, but gives each piece inside a run its own. Joined, hidden text gained tags: one file went from 601 tags to 1,298. |
+
+**The check was tightened to match** (see "The safety check" above):
+
+- prefixes, the bytes before the root element and character spellings are now
+  compared;
+- an empty `w:rPr` counts as none;
+- bookkeeping is ignored inside equations and drawings too.
+
+Before these changes the check had passed the prefix rewrite. The CAT tool, not
+Word, is the harder judge, so **a Trados extraction comparison is now part of
+the test procedure** (below).
+
+**Results on the collection** (9,381 documents, final code):
+
+| | Result |
+|---|---|
+| Cleaned | 8,551 of 8,576 ordinary files and all 763 tag-heavy ("dirty") files |
+| Original kept, by the check | 22: ten from the producer that leaves `w:tblGrid` open around rows, and parts that spell one character two ways (e.g. 35 `&quot;` and 2 literal `"`), which one write form can't reproduce |
+| Original kept, unreadable | 3 malformed files, 42 non-.docx/protected files |
+| Word runs | dirty files 2,254,556 → 1,544,168 (31.5 % fewer; median 40 % per file); others 15.7 % fewer |
+| Speed | clean + check: median 132 ms per file, 99 % under 3.8 s (64-bit, parallel). The slowest is the OCR file whose `document.xml` is 37.7 MB with 6,808 drawings: 14 s on its own, 64-bit; expect more in 32-bit Studio 2022/2024. Memory: the largest paragraph plus fixed 0.5 MB per census. |
+
+**What Trados sees** (`.dev/pretweak-spike` harness, `SpikeHarness units`:
+Studio 2024's own Word filter converts original and cleaned copy, and every
+translatable unit's context type, text length and tags are compared):
+
+| | Result |
+|---|---|
+| Files compared | 757 of the 763 dirty files; Trados can't convert the other 6, original or cleaned |
+| Text, per context type (paragraph, table, header/footer, text box, group, hyperlink, …) | **identical in all 757** |
+| Translatable units | identical in all 757 |
+| Tags (paired + placeholders) | **278,113 before, 278,113 after**; no file gained or lost one |
+
+Before the rules above were found, the same comparison showed 2 files losing
+text in drawings, 5 with respelled hyperlink codes and 5 with more tags (total
++0.5 %). An earlier 120-file sample had looked like a 1.2 % saving; that came
+entirely from the 2 files whose drawing text Trados had stopped seeing.
+
+**What Word sees** (40 cleaned dirty files: 30 random, the 8 with the most runs
+joined, and the 2 that once lost text in Trados): all opened; page, word and
+character counts identical in every one. Word's own compare (formatting
+included) found nothing in 35. In the other 5 it reports exactly the same
+"revisions" between the original and a byte-for-byte copy of itself: they are
+Word's own noise on those documents (list numbering, a table), not the cleaner's.
+A word-position comparison of PDFs could not be done: Word's PDF export hangs
+under automation on this PC.
+
+**What this means for the plan:** for Trados the invisible clean-up is now
+*harmless*, but it is not *useful* on its own: Trados already ignores what it
+removes. Its value is
+- for memoQ, if memoQ's filter doesn't merge identical runs itself (to measure);
+- as the step that removes bookkeeping and joins runs once the OCR options have
+  made their formatting identical (Trados would merge those itself, memoQ
+  perhaps not).
+
+The tag reduction translators expect in Trados has to come from the OCR
+options.
+
+**Test procedure for any change to the cleaner or the check** (scripts in
+`D:\SvCleanerCorpus\tools`, reports in `...\reports`, counts only):
+
+1. `CleanerCorpus identity`, `benign`, `damage` and `clean` over the collection.
+2. Trados: `SpikeHarness units` on every dirty file and its cleaned copy, then
+   `trados-compare.awk`. No file may differ in text per context, and any file
+   with more tags must be explained.
+3. Word: `word_check.ps1` on a sample: opens, counts, Word's compare.
+4. memoQ: to be added once there's a way to run its filter.
 
 ## Implementation notes (design choices, not TransTools behaviour)
 

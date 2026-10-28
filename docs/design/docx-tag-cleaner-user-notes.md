@@ -71,7 +71,10 @@ Two levels:
    document looks or prints. Mainly it joins pieces of text whose formatting is
    already identical, which Word often stores as separate pieces. It also removes
    Word's internal bookkeeping (editing-session IDs, spelling-check markers).
-   Most of the tag savings come from this level.
+   **Don't promise Trados users fewer tags from this level** (measured
+   2026-10-28): Trados already ignores exactly these things, so on its own it
+   changes nothing there. memoQ is not measured yet. Hidden text is left as it
+   is.
 2. **OCR clean-up (each option off unless you tick it).** For documents converted
    from PDF, where the formatting is junk anyway. These options do change the
    formatting, slightly and on purpose:
@@ -138,6 +141,29 @@ alone, the report says why.
   Wording for the guide: "Before SuperCleaner hands a file to Trados or memoQ,
   it compares the cleaned file with your original, character by character. If
   anything looks different, it uses your original instead."
+- 2026-10-28: the invisible clean-up is built and tested on the whole
+  collection:
+  - **8,551 of 8,576 ordinary files and all 763 tag-heavy files were
+    cleaned.** The rest went through untouched because the check refused them.
+  - **Word:** in 40 sampled files, every cleaned copy opened, with the same
+    number of pages, words and characters as the original. Word's own document
+    comparison found nothing that it doesn't also find between the original and
+    an exact copy of itself.
+  - **Trados:** the cleaned files give Trados the same text, context by
+    context. They give the same tags too, because Trados already ignores what
+    this level removes. Over 757 tag-heavy documents it read 278,113 tags
+    before and 278,113 after. The tag savings in Trados will come from the OCR
+    options.
+  - **Lesson for the guide's "why it is safe":** the check now covers how a CAT
+    tool reads the file, not only how Word shows it. Trados reads some details
+    Word ignores: how a few characters are spelled inside field codes, and which
+    abbreviation a drawing is marked with. Testing caught these, and they're
+    covered.
+
+  Wording for the guide: "SuperCleaner checks its work twice over: against
+  your original, character by character, before the file is used; and, during
+  development, by having Trados itself read thousands of real documents before
+  and after cleaning to confirm it sees exactly the same text."
 - The test collection: 9,381 distinct real Word files from 15 years of past jobs
   (11,614 before removing duplicates), 763 of them still full of tag-causing
   formatting. On top of that come fresh conversions of 40 PDFs and a TransTools

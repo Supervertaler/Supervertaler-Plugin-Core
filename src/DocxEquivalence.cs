@@ -145,7 +145,10 @@ namespace Supervertaler.Core
                     if (stories.Contains(name))
                     {
                         var counts = new int[2];
-                        var diff = CompareStory(name, ea[name], eb[name], counts);
+                        var diff = !Prolog(ea[name]).SequenceEqual(Prolog(eb[name]))
+                            ? new DocxDifference(name, 0, "structure", "the byte-order mark or XML declaration before the content changed")
+                            : CompareStory(name, ea[name], eb[name], counts) ?? ComparePrefixes(name, ea[name], eb[name])
+                              ?? CompareSpelling(name, ea[name], eb[name]);
                         runsA += counts[0];
                         runsB += counts[1];
                         if (diff != null) differences.Add(diff);
@@ -257,6 +260,21 @@ namespace Supervertaler.Core
             }
         }
 
+        /// <summary>
+        /// A story part's bytes before its root element: byte-order mark, XML declaration,
+        /// whitespace. To XML they say little; Trados reads a part without its declaration
+        /// differently (it extracted less hyperlink text, and added tags), so they must match.
+        /// </summary>
+        private static byte[] Prolog(ZipArchiveEntry part)
+        {
+            var head = new byte[1024];
+            int n;
+            using (var s = part.Open()) n = ReadFully(s, head);
+            int i = 0;
+            while (i < n && !(head[i] == '<' && i + 1 < n && head[i + 1] != '?' && head[i + 1] != '!')) i++;
+            return head.Take(i).ToArray();
+        }
+
         private static int ReadFully(Stream s, byte[] buffer)
         {
             int total = 0;
@@ -331,6 +349,70 @@ namespace Supervertaler.Core
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Every element and attribute name must keep the prefix it is written with. To XML,
+        /// two prefixes bound to one namespace make the same name; to Trados they do not - in
+        /// files that bind both ve: and mc:, it skipped every drawing whose mc: had become ve:,
+        /// text and all. A second, independent pass over the part: per name, the prefixes in
+        /// document order with repeats collapsed, so joined runs (w:r is still just "w") pass.
+        /// Names only one side uses - removed bookkeeping - are left to the token comparison.
+        /// </summary>
+        private static DocxDifference ComparePrefixes(string part, ZipArchiveEntry a, ZipArchiveEntry b)
+        {
+            var pa = PrefixUse(a);
+            var pb = PrefixUse(b);
+            foreach (var name in pa.Keys.Where(pb.ContainsKey).OrderBy(n => n, StringComparer.Ordinal))
+            {
+                if (!pa[name].SequenceEqual(pb[name]))
+                    return new DocxDifference(part, 0, "structure", name + " is written with prefix " + string.Join(", ", pa[name])
+                        + " in the original and " + string.Join(", ", pb[name]) + " in the candidate");
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Characters XML lets a producer spell more than one way must keep their spelling
+        /// (see <see cref="XmlSpelling"/>): Trados reads hyperlink field codes raw, and showed one
+        /// written with &amp;quot; ten characters longer than the same code written with ".
+        /// </summary>
+        private static DocxDifference CompareSpelling(string part, ZipArchiveEntry a, ZipArchiveEntry b)
+        {
+            XmlSpelling sa, sb;
+            using (var s = a.Open()) sa = XmlSpelling.Of(s);
+            using (var s = b.Open()) sb = XmlSpelling.Of(s);
+            var why = sa.Differs(sb);
+            return why == null ? null : new DocxDifference(part, 0, "structure", why);
+        }
+
+        private static Dictionary<string, List<string>> PrefixUse(ZipArchiveEntry part)
+        {
+            var use = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            void Note(string name, string prefix)
+            {
+                if (!use.TryGetValue(name, out var list)) use[name] = list = new List<string>();
+                if (list.Count == 0 || list[list.Count - 1] != prefix) list.Add(prefix);
+            }
+            using (var s = part.Open())
+            using (var r = XmlReader.Create(s, ReaderSettings()))
+            {
+                while (r.Read())
+                {
+                    if (r.NodeType != XmlNodeType.Element) continue;
+                    Note("{" + r.NamespaceURI + "}" + r.LocalName, r.Prefix);
+                    if (r.MoveToFirstAttribute())
+                    {
+                        do
+                        {
+                            if (r.NamespaceURI.Length > 0 && r.NamespaceURI != "http://www.w3.org/2000/xmlns/")
+                                Note("@{" + r.NamespaceURI + "}" + r.LocalName, r.Prefix);
+                        } while (r.MoveToNextAttribute());
+                        r.MoveToElement();
+                    }
+                }
+            }
+            return use;
         }
 
         private static DocxDifference Difference(string part, int paragraph, Token a, Token b)
@@ -667,7 +749,9 @@ namespace Supervertaler.Core
                         switch (local)
                         {
                             case "rPr":
-                                top.Props = Properties();
+                                // An empty w:rPr is no direct formatting, the same as none.
+                                var props = Properties();
+                                top.Props = props == EmptyRunProperties ? "" : props;
                                 break;
                             case "t":
                             case "delText":
@@ -756,6 +840,8 @@ namespace Supervertaler.Core
             /// </summary>
             private string Properties() => CanonicalHere(_r);
 
+            private static readonly string EmptyRunProperties = "<" + QName(W, "rPr") + "></>";
+
             private XElement Load()
             {
                 using (var sub = _r.ReadSubtree())
@@ -824,7 +910,11 @@ namespace Supervertaler.Core
                 foreach (var node in e.Nodes())
                 {
                     if (node is XElement child)
+                    {
+                        // Bookkeeping is bookkeeping here too (an equation can hold a lastRenderedPageBreak).
+                        if (child.Name.NamespaceName == W && (child.Name.LocalName == "proofErr" || child.Name.LocalName == "lastRenderedPageBreak")) continue;
                         Canonical(child, placeholders, sb);
+                    }
                     else if (node is XText text && text.Value.Trim().Length > 0)
                         sb.Append('"').Append(text.Value).Append('"');   // mixed content: keep it, in place
                 }
