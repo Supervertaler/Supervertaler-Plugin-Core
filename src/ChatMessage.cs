@@ -86,6 +86,15 @@ namespace Supervertaler.Core.Models
         /// <summary>Original image height in pixels (for layout).</summary>
         [DataMember(Name = "height")]
         public int Height { get; set; }
+
+        /// <summary>
+        /// Where <see cref="ChatStore"/> keeps the bytes: a file name inside the
+        /// conversation's <c>files</c> folder. When set, the saved message carries no
+        /// <see cref="Data"/> (read the bytes back with <see cref="ChatStore.LoadImage"/>).
+        /// Null in the Trados chat history, which stores the bytes inline.
+        /// </summary>
+        [DataMember(Name = "storedFile", EmitDefaultValue = false)]
+        public string StoredFile { get; set; }
     }
 
     /// <summary>
