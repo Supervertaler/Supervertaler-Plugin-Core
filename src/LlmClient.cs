@@ -1226,16 +1226,12 @@ namespace Supervertaler.Core
                 {
                     sb.Append(",\"content\":").Append(OpenAiContentParts(messages[i], i == messages.Count - 1));
                 }
-                else if (messages[i].HasImages && role == "user")
+                else if (HasAttachments(messages[i]))
                 {
-                    // Multimodal: content is an array of text + image_url parts
+                    // Multimodal: content is an array of text + image_url (+ file) parts
                     sb.Append(",\"content\":[");
                     sb.Append("{\"type\":\"text\",\"text\":").Append(JsonString(messages[i].Content)).Append("}");
-                    foreach (var img in messages[i].Images)
-                    {
-                        sb.Append(",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:")
-                          .Append(img.MimeType).Append(";base64,").Append(ToBase64(img.Data)).Append("\"}}");
-                    }
+                    AppendOpenAiAttachmentParts(sb, messages[i]);
                     sb.Append("]");
                 }
                 else
@@ -1360,18 +1356,10 @@ namespace Supervertaler.Core
                     var blocks = ClaudeContentBlocks(messages[i]);
                     sb.Append(",\"content\":").Append(i == messages.Count - 1 ? WithCacheMarkerOnLastObject(blocks) : blocks);
                 }
-                else if (messages[i].HasImages && role == "user")
+                else if (HasAttachments(messages[i]))
                 {
-                    // Multimodal: content is an array of text + image blocks
-                    sb.Append(",\"content\":[");
-                    foreach (var img in messages[i].Images)
-                    {
-                        sb.Append("{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":")
-                          .Append(JsonString(img.MimeType))
-                          .Append(",\"data\":\"").Append(ToBase64(img.Data)).Append("\"}},");
-                    }
-                    sb.Append("{\"type\":\"text\",\"text\":").Append(JsonString(messages[i].Content)).Append("}");
-                    sb.Append("]");
+                    // Multimodal: content is an array of (document +) image blocks + text
+                    sb.Append(",\"content\":").Append(BuildClaudeImageContent(messages[i]));
                 }
                 else
                 {
@@ -1445,15 +1433,10 @@ namespace Supervertaler.Core
                 sb.Append("{\"role\":").Append(JsonString(role));
                 sb.Append(",\"parts\":[");
 
-                if (messages[i].HasImages && role == "user")
+                if (HasAttachments(messages[i]))
                 {
-                    // Multimodal: inline_data parts for images + text part
-                    foreach (var img in messages[i].Images)
-                    {
-                        sb.Append("{\"inline_data\":{\"mime_type\":")
-                          .Append(JsonString(img.MimeType))
-                          .Append(",\"data\":\"").Append(ToBase64(img.Data)).Append("\"}},");
-                    }
+                    // Multimodal: inline_data parts for images (and PDFs) + text part
+                    AppendGeminiAttachmentParts(sb, messages[i]);
                 }
 
                 sb.Append("{\"text\":").Append(JsonString(messages[i].Content)).Append("}");
@@ -2683,7 +2666,7 @@ namespace Supervertaler.Core
                     Role = m.Role == ChatRole.User ? "user" : "assistant",
                     ContentJson = enablePromptCaching
                         ? ClaudeContentBlocks(m)
-                        : m.HasImages && m.Role == ChatRole.User
+                        : HasAttachments(m)
                             ? BuildClaudeImageContent(m)
                             : JsonString(m.Content)
                 });
@@ -2842,16 +2825,12 @@ namespace Supervertaler.Core
                 {
                     contentJson = OpenAiContentParts(m, i == messages.Count - 1);
                 }
-                else if (m.HasImages && m.Role == ChatRole.User)
+                else if (HasAttachments(m))
                 {
                     // Multimodal content array
                     var csb = new StringBuilder("[");
                     csb.Append("{\"type\":\"text\",\"text\":").Append(JsonString(m.Content)).Append("}");
-                    foreach (var img in m.Images)
-                    {
-                        csb.Append(",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:")
-                           .Append(img.MimeType).Append(";base64,").Append(ToBase64(img.Data)).Append("\"}}");
-                    }
+                    AppendOpenAiAttachmentParts(csb, m);
                     csb.Append("]");
                     contentJson = csb.ToString();
                 }
@@ -3310,12 +3289,16 @@ namespace Supervertaler.Core
                 if (m.Role == ChatRole.User)
                 {
                     string content;
-                    if (m.HasImages)
+                    if (m.HasImages || m.HasNativeDocuments)
                     {
                         var sb = new StringBuilder("[{\"type\":\"input_text\",\"text\":").Append(JsonString(m.Content)).Append('}');
-                        foreach (var img in m.Images)
-                            sb.Append(",{\"type\":\"input_image\",\"image_url\":\"data:").Append(img.MimeType)
-                              .Append(";base64,").Append(ToBase64(img.Data)).Append("\"}");
+                        if (m.HasImages)
+                            foreach (var img in m.Images)
+                                sb.Append(",{\"type\":\"input_image\",\"image_url\":\"data:").Append(img.MimeType)
+                                  .Append(";base64,").Append(ToBase64(img.Data)).Append("\"}");
+                        foreach (var doc in NativeDocuments(m))
+                            sb.Append(",{\"type\":\"input_file\",\"filename\":").Append(JsonString(doc.FileName ?? "document.pdf"))
+                              .Append(",\"file_data\":\"data:").Append(doc.MimeType).Append(";base64,").Append(ToBase64(doc.Data)).Append("\"}");
                         content = sb.Append(']').ToString();
                     }
                     else content = JsonString(m.Content);
@@ -3505,14 +3488,9 @@ namespace Supervertaler.Core
                 var role = m.Role == ChatRole.User ? "user" : "model";
                 var partsSb = new StringBuilder("[");
 
-                if (m.HasImages && m.Role == ChatRole.User)
+                if (HasAttachments(m))
                 {
-                    foreach (var img in m.Images)
-                    {
-                        partsSb.Append("{\"inline_data\":{\"mime_type\":")
-                               .Append(JsonString(img.MimeType))
-                               .Append(",\"data\":\"").Append(ToBase64(img.Data)).Append("\"}},");
-                    }
+                    AppendGeminiAttachmentParts(partsSb, m);
                 }
 
                 partsSb.Append("{\"text\":").Append(JsonString(m.Content)).Append("}");
@@ -3774,16 +3752,11 @@ namespace Supervertaler.Core
         {
             var sb = new StringBuilder();
             sb.Append('[');
-            var images = msg.Role == ChatRole.User && msg.HasImages;
+            var images = HasAttachments(msg);
             if (images)
             {
-                for (int i = 0; i < msg.Images.Count; i++)
-                {
-                    if (i > 0) sb.Append(',');
-                    sb.Append("{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":")
-                      .Append(JsonString(msg.Images[i].MimeType))
-                      .Append(",\"data\":\"").Append(ToBase64(msg.Images[i].Data)).Append("\"}}");
-                }
+                var blocks = ClaudeAttachmentBlocks(msg);
+                sb.Append(blocks, 0, blocks.Length - 1); // without the trailing comma
             }
             if (!images || !string.IsNullOrWhiteSpace(msg.Content))
             {
@@ -3834,14 +3807,7 @@ namespace Supervertaler.Core
             sb.Append("[{\"type\":\"text\",\"text\":").Append(JsonString(msg.Content ?? ""));
             if (mark && !string.IsNullOrWhiteSpace(msg.Content)) sb.Append(',').Append(CacheControl(false));
             sb.Append('}');
-            if (msg.Role == ChatRole.User && msg.HasImages)
-            {
-                foreach (var img in msg.Images)
-                {
-                    sb.Append(",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:")
-                      .Append(img.MimeType).Append(";base64,").Append(ToBase64(img.Data)).Append("\"}}");
-                }
-            }
+            if (HasAttachments(msg)) AppendOpenAiAttachmentParts(sb, msg);
             return sb.Append(']').ToString();
         }
 
@@ -3852,19 +3818,104 @@ namespace Supervertaler.Core
         {
             var sb = new StringBuilder();
             sb.Append("[");
-            if (msg.HasImages)
+            if (HasAttachments(msg)) sb.Append(ClaudeAttachmentBlocks(msg));
+            sb.Append("{\"type\":\"text\",\"text\":").Append(JsonString(msg.Content)).Append("}");
+            sb.Append("]");
+            return sb.ToString();
+        }
+
+        // ---- attachments: images, and PDFs sent as files (memoQ chat, 26 Nov 2026) ----
+        //
+        // One place per provider shape, so every path (plain chat, tool loops,
+        // cached and uncached) sends the same thing. A message with images only is
+        // sent byte for byte as before: documents add parts, nothing else changes.
+        // Documents with only extracted text are not sent from here (the caller
+        // puts that text into the message), so nothing goes twice.
+
+        /// <summary>A user message with images or PDFs to send.</summary>
+        internal static bool HasAttachments(ChatMessage m) =>
+            m != null && m.Role == ChatRole.User && (m.HasImages || m.HasNativeDocuments);
+
+        internal static IEnumerable<DocumentAttachment> NativeDocuments(ChatMessage m)
+        {
+            if (m?.Documents == null) yield break;
+            foreach (var d in m.Documents)
+                if (d != null && d.Data != null && d.MimeType != null) yield return d;
+        }
+
+        /// <summary>
+        /// Claude blocks, each followed by a comma: documents first (Anthropic
+        /// advises putting documents before the question), then images.
+        /// </summary>
+        internal static string ClaudeAttachmentBlocks(ChatMessage m)
+        {
+            var sb = new StringBuilder();
+            foreach (var doc in NativeDocuments(m))
             {
-                foreach (var img in msg.Images)
+                sb.Append("{\"type\":\"document\",\"source\":{\"type\":\"base64\",\"media_type\":")
+                  .Append(JsonString(doc.MimeType))
+                  .Append(",\"data\":\"").Append(ToBase64(doc.Data)).Append("\"}");
+                if (!string.IsNullOrEmpty(doc.FileName)) sb.Append(",\"title\":").Append(JsonString(doc.FileName));
+                sb.Append("},");
+            }
+            if (m.HasImages)
+            {
+                foreach (var img in m.Images)
                 {
                     sb.Append("{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":")
                       .Append(JsonString(img.MimeType))
                       .Append(",\"data\":\"").Append(ToBase64(img.Data)).Append("\"}},");
                 }
             }
-            sb.Append("{\"type\":\"text\",\"text\":").Append(JsonString(msg.Content)).Append("}");
-            sb.Append("]");
             return sb.ToString();
         }
+
+        /// <summary>OpenAI chat-completions parts after the text part, each led by a comma: images, then files.</summary>
+        internal static void AppendOpenAiAttachmentParts(StringBuilder sb, ChatMessage m)
+        {
+            if (m.HasImages)
+            {
+                foreach (var img in m.Images)
+                {
+                    sb.Append(",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:")
+                      .Append(img.MimeType).Append(";base64,").Append(ToBase64(img.Data)).Append("\"}}");
+                }
+            }
+            foreach (var doc in NativeDocuments(m))
+            {
+                sb.Append(",{\"type\":\"file\",\"file\":{\"filename\":").Append(JsonString(doc.FileName ?? "document.pdf"))
+                  .Append(",\"file_data\":\"data:").Append(doc.MimeType).Append(";base64,").Append(ToBase64(doc.Data)).Append("\"}}");
+            }
+        }
+
+        /// <summary>Gemini inline parts, each followed by a comma: images, then PDFs.</summary>
+        internal static void AppendGeminiAttachmentParts(StringBuilder sb, ChatMessage m)
+        {
+            if (m.HasImages)
+            {
+                foreach (var img in m.Images)
+                {
+                    sb.Append("{\"inline_data\":{\"mime_type\":")
+                      .Append(JsonString(img.MimeType))
+                      .Append(",\"data\":\"").Append(ToBase64(img.Data)).Append("\"}},");
+                }
+            }
+            foreach (var doc in NativeDocuments(m))
+            {
+                sb.Append("{\"inline_data\":{\"mime_type\":")
+                  .Append(JsonString(doc.MimeType))
+                  .Append(",\"data\":\"").Append(ToBase64(doc.Data)).Append("\"}},");
+            }
+        }
+
+        /// <summary>
+        /// True when this client's provider takes PDFs as files: Claude, OpenAI,
+        /// Gemini and OpenRouter. Not Ollama or a custom OpenAI-compatible server,
+        /// whose models generally cannot; the caller should say so before sending.
+        /// </summary>
+        public bool AcceptsPdf =>
+            _provider == LlmModels.ProviderClaude || _provider == LlmModels.ProviderOpenAi ||
+            _provider == LlmModels.ProviderGemini || _provider == LlmModels.ProviderOpenRouter;
 
         /// <summary>
         /// Extracts tool_use blocks from Claude's response content array.

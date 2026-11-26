@@ -36,7 +36,7 @@ namespace Supervertaler.Core
     ///   chats\2026-11-26_143210_a1b2\
     ///     chat.json        title, provider, model (small; read for the list)
     ///     messages.jsonl   one ChatMessage per line, appended as the chat goes on
-    ///     files\           each pasted or attached image once, as an ordinary file
+    ///     files\           each pasted or attached image or PDF once, as an ordinary file
     ///
     /// Nothing is held in memory here: every call reads or writes the disk.
     ///
@@ -195,6 +195,15 @@ namespace Supervertaler.Core
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return null; }
         }
 
+        /// <summary>The bytes of a stored document (a PDF), or null when its file is gone.</summary>
+        public static byte[] LoadDocument(string dir, DocumentAttachment document)
+        {
+            if (document?.StoredFile == null) return document?.Data;
+            var path = Path.Combine(dir, FilesFolder, document.StoredFile);
+            try { return AtomicFile.ReadAllBytes(path); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return null; }
+        }
+
         /// <summary>
         /// Rows for the conversation list, newest first, <paramref name="take"/> at a
         /// time from <paramref name="skip"/>. Folders whose name is not one this store
@@ -258,7 +267,7 @@ namespace Supervertaler.Core
                 foreach (var img in message.Images)
                 {
                     if (img.StoredFile == null && img.Data != null)
-                        img.StoredFile = StoreImage(dir, img);
+                        img.StoredFile = StoreBytes(dir, img.Data, ExtensionFor(img.MimeType), "image");
                     images.Add(new ImageAttachment
                     {
                         // Bytes stay on disk in files\, never in the line.
@@ -272,6 +281,28 @@ namespace Supervertaler.Core
                 }
             }
 
+            List<DocumentAttachment> documents = null;
+            if (message.HasDocuments)
+            {
+                documents = new List<DocumentAttachment>();
+                foreach (var doc in message.Documents)
+                {
+                    if (doc.StoredFile == null && doc.Data != null)
+                        doc.StoredFile = StoreBytes(dir, doc.Data, ExtensionFor(doc.MimeType), "document");
+                    documents.Add(new DocumentAttachment
+                    {
+                        FileName = doc.FileName,
+                        ExtractedText = doc.ExtractedText,
+                        FileSize = doc.FileSize,
+                        // A PDF's bytes stay on disk in files\, never in the line.
+                        Data = doc.StoredFile == null ? doc.Data : null,
+                        MimeType = doc.MimeType,
+                        StoredFile = doc.StoredFile,
+                        Pages = doc.Pages
+                    });
+                }
+            }
+
             var copy = new ChatMessage
             {
                 Role = message.Role,
@@ -279,7 +310,7 @@ namespace Supervertaler.Core
                 DisplayContent = message.DisplayContent,
                 AskedWhile = message.AskedWhile,
                 Images = images,
-                Documents = message.Documents,
+                Documents = documents,
                 Timestamp = message.Timestamp
             };
             // DataContractJsonSerializer escapes line breaks inside strings, so the
@@ -287,17 +318,18 @@ namespace Supervertaler.Core
             return Encoding.UTF8.GetString(Serialize(copy));
         }
 
-        private static string StoreImage(string dir, ImageAttachment img)
+        /// <summary>Writes an attachment once, named by its content (the same file twice is stored once).</summary>
+        private static string StoreBytes(string dir, byte[] data, string extension, string what)
         {
             string hash;
             using (var sha = SHA256.Create())
-                hash = BitConverter.ToString(sha.ComputeHash(img.Data)).Replace("-", "").Substring(0, 20).ToLowerInvariant();
-            var name = hash + ExtensionFor(img.MimeType);
+                hash = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "").Substring(0, 20).ToLowerInvariant();
+            var name = hash + extension;
             var path = Path.Combine(dir, FilesFolder, name);
             if (File.Exists(path)) return name;
-            var outcome = AtomicFile.Write(path, img.Data, replaceExisting: false, log: null);
+            var outcome = AtomicFile.Write(path, data, replaceExisting: false, log: null);
             if (outcome == AtomicFile.Outcome.Failed)
-                throw new IOException("Could not save the image " + path + ".");
+                throw new IOException("Could not save the " + what + " " + path + ".");
             return name;
         }
 
@@ -309,6 +341,7 @@ namespace Supervertaler.Core
                 case "image/gif": return ".gif";
                 case "image/webp": return ".webp";
                 case "image/bmp": return ".bmp";
+                case "application/pdf": return ".pdf";
                 default: return ".png";
             }
         }

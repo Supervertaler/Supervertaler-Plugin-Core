@@ -59,6 +59,20 @@ namespace Supervertaler.Core.Models
 
         /// <summary>True if this message has one or more document attachments.</summary>
         public bool HasDocuments => Documents != null && Documents.Count > 0;
+
+        /// <summary>
+        /// True if a document goes to the AI as the file itself (a PDF), not as
+        /// extracted text: see <see cref="DocumentAttachment.Data"/>.
+        /// </summary>
+        public bool HasNativeDocuments
+        {
+            get
+            {
+                if (Documents == null) return false;
+                foreach (var d in Documents) if (d != null && d.Data != null && d.MimeType != null) return true;
+                return false;
+            }
+        }
     }
 
     /// <summary>
@@ -114,6 +128,33 @@ namespace Supervertaler.Core.Models
         /// <summary>File size in bytes (original file, for display).</summary>
         [DataMember(Name = "fileSize")]
         public long FileSize { get; set; }
+
+        /// <summary>
+        /// The file itself, for a document the AI reads as a file: a PDF, sent as
+        /// a Claude "document" block, an OpenAI / OpenRouter "file" part or a Gemini
+        /// inline part, so the model sees its layout, tables and scanned pages
+        /// (memoQ chat, 26 Nov 2026). Null for a document sent as
+        /// <see cref="ExtractedText"/>, which the caller puts into the message's
+        /// text itself (the Trados chat does); <see cref="LlmClient"/> sends only
+        /// documents that have bytes.
+        /// </summary>
+        [DataMember(Name = "data", EmitDefaultValue = false)]
+        public byte[] Data { get; set; }
+
+        /// <summary>"application/pdf" with <see cref="Data"/>.</summary>
+        [DataMember(Name = "mimeType", EmitDefaultValue = false)]
+        public string MimeType { get; set; }
+
+        /// <summary>
+        /// Where <see cref="ChatStore"/> keeps <see cref="Data"/>: a file name in the
+        /// conversation's <c>files</c> folder. Read back with <see cref="ChatStore.LoadDocument"/>.
+        /// </summary>
+        [DataMember(Name = "storedFile", EmitDefaultValue = false)]
+        public string StoredFile { get; set; }
+
+        /// <summary>Pages in a PDF, when known (for display and the size warning); 0 when not.</summary>
+        [DataMember(Name = "pages", EmitDefaultValue = false)]
+        public int Pages { get; set; }
     }
 
     /// <summary>
