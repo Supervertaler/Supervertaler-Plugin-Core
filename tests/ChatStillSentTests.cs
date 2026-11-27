@@ -114,6 +114,11 @@ namespace Supervertaler.Core.Tests
             var loaded = new List<ChatMessage> { Q("From a saved chat", gone, AsText("notes.docx", 5)), A("ok") };
             s = ChatAttachmentCost.StillSent(loaded);
             Assert.True(s.Count == 1 && s[0].Document.FileName == "notes.docx", "a PDF without its bytes is not sent, so not listed");
+
+            // memoQ lets go of the bytes once the PDF is saved with the chat, and reads it back to send it.
+            var onDisk = new DocumentAttachment { FileName = "kept.pdf", MimeType = "application/pdf", FileSize = 9, StoredFile = "0001.pdf" };
+            s = ChatAttachmentCost.StillSent(new List<ChatMessage> { Q("memoQ", onDisk), A("ok") });
+            Assert.True(s.Count == 1 && ReferenceEquals(s[0].Document, onDisk), "a PDF kept on disk (memoQ) is still sent, so listed");
         }
 
         public static void StillSent_OldestFirst()

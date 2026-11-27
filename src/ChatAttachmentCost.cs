@@ -135,7 +135,8 @@ namespace Supervertaler.Core
         /// with how many more questions it goes with: what the chat shows above
         /// the box after the chip has left the strip (211). Leaves out an older
         /// copy of a file attached again, and a PDF whose bytes are gone (from a
-        /// saved chat), which is no longer sent. Reads only the last few
+        /// saved Trados chat) and that is not kept on disk either (memoQ keeps it,
+        /// StoredFile), which is no longer sent. Reads only the last few
         /// questions, however long the chat.
         /// </summary>
         public static List<StillSentDocument> StillSent(List<ChatMessage> history)
@@ -158,7 +159,7 @@ namespace Supervertaler.Core
                 for (var j = kept.Count - 1; j >= 0; j--)
                 {
                     var d = kept[j];
-                    if (d.MimeType != null && d.Data == null) continue;
+                    if (d.MimeType != null && d.Data == null && d.StoredFile == null) continue;
                     result.Add(new StillSentDocument { Document = d, Question = m, QuestionsLeft = left });
                 }
             }
