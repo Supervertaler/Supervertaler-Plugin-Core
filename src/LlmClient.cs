@@ -3913,9 +3913,12 @@ namespace Supervertaler.Core
         /// Gemini and OpenRouter. Not Ollama or a custom OpenAI-compatible server,
         /// whose models generally cannot; the caller should say so before sending.
         /// </summary>
-        public bool AcceptsPdf =>
-            _provider == LlmModels.ProviderClaude || _provider == LlmModels.ProviderOpenAi ||
-            _provider == LlmModels.ProviderGemini || _provider == LlmModels.ProviderOpenRouter;
+        public bool AcceptsPdf => ProviderAcceptsPdf(_provider);
+
+        /// <summary><see cref="AcceptsPdf"/> for a provider id, before there is a client.</summary>
+        public static bool ProviderAcceptsPdf(string provider) =>
+            provider == LlmModels.ProviderClaude || provider == LlmModels.ProviderOpenAi ||
+            provider == LlmModels.ProviderGemini || provider == LlmModels.ProviderOpenRouter;
 
         /// <summary>
         /// Extracts tool_use blocks from Claude's response content array.
