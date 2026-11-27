@@ -128,6 +128,14 @@ namespace Supervertaler.Core.Tests
             Assert.Equal("a.docx1,b.docx2,c.docx2", names, "in the order they were attached");
         }
 
+        public static void StillSentLine_NamesEachWithItsCount()
+        {
+            var history = new List<ChatMessage> { Q("1", AsPdf("EP.pdf", 5)), A("ok"), Q("2", AsText("notes.docx", 3)), A("ok") };
+            Assert.Equal("Still sent with your next questions: EP.pdf as PDF (1 more), notes.docx (2 more)",
+                ChatAttachmentCost.StillSentLine(ChatAttachmentCost.StillSent(history)), "names, how, and how many more");
+            Assert.True(ChatAttachmentCost.StillSentLine(new List<ChatAttachmentCost.StillSentDocument>()) == null, "nothing: no line");
+        }
+
         public static void SentAs_ForPdfsOnly()
         {
             Assert.Equal("as PDF", ChatAttachmentCost.SentAs(AsPdf("EP.pdf", 1)), "a PDF file");

@@ -168,6 +168,25 @@ namespace Supervertaler.Core
         }
 
         /// <summary>
+        /// The line above the chat box: "Still sent with your next questions:
+        /// EP.pdf as text (2 more), notes.docx (1 more)", or null when nothing is.
+        /// </summary>
+        public static string StillSentLine(List<StillSentDocument> still)
+        {
+            if (still == null || still.Count == 0) return null;
+            return "Still sent with your next questions: " + string.Join(", ", still.Select(s =>
+            {
+                var how = SentAs(s.Document);
+                return (s.Document.FileName ?? "a document") + (how != null ? " " + how : "") + " (" + s.QuestionsLeft + " more)";
+            }));
+        }
+
+        /// <summary>The tooltip on that line.</summary>
+        public static string StillSentExplained =>
+            "A document goes with the question it was attached to and the next " + (QuestionsPerDocument - 1) +
+            ", then leaves the chat to keep the cost down. Attach it again if you need it after that.";
+
+        /// <summary>
         /// This question's documents that no newer one replaces, in their order;
         /// adds their keys to <paramref name="newer"/>. Within one question the
         /// later copy wins too.
