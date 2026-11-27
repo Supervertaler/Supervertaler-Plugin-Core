@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using Supervertaler.Core.Models;
 
@@ -80,39 +81,138 @@ namespace Supervertaler.Core
         /// question's text. Messages that need no change are the same objects; a
         /// changed one is a copy, so the saved chat is never touched. Pictures are
         /// left alone: each is at most about 1,600 tokens.
+        ///
+        /// <para><b>The same file twice</b> (211). A file attached again while an
+        /// earlier copy is still sent (first as PDF, then as text, say) went twice.
+        /// Only the newest copy goes now; the older one gets a note. The rule is
+        /// worked out from the window at each send and never changes the history,
+        /// so a send that fails or is cancelled loses neither copy. "The same file"
+        /// is the same name and size (a PDF sent as text keeps its PDF's size).</para>
         /// </summary>
         public static List<ChatMessage> RetireOldDocuments(List<ChatMessage> window)
         {
             if (window == null) return null;
             var result = new List<ChatMessage>(window);
+            var newer = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var questionsSeen = 0;
             for (var i = result.Count - 1; i >= 0; i--)
             {
                 var m = result[i];
                 if (m == null || m.Role != ChatRole.User) continue;
                 questionsSeen++;
-                if (questionsSeen <= QuestionsPerDocument || !m.HasDocuments) continue;
+                if (!m.HasDocuments) continue;
 
-                var names = new List<string>();
-                foreach (var d in m.Documents)
+                if (questionsSeen > QuestionsPerDocument)
                 {
-                    var name = d.FileName ?? "a document";
-                    names.Add(d.Pages > 0 ? name + " (" + d.Pages + (d.Pages == 1 ? " page)" : " pages)") : name);
+                    var note = "[Earlier in this chat the user attached " + string.Join(", ", m.Documents.Select(Named)) +
+                               ". To keep the cost down it is no longer sent; if you need it again, ask the user to attach it again.]\n";
+                    result[i] = CopyWith(m, note, null);
+                    continue;
                 }
-                var note = "[Earlier in this chat the user attached " + string.Join(", ", names) +
-                           ". To keep the cost down it is no longer sent; if you need it again, ask the user to attach it again.]\n";
-                result[i] = new ChatMessage
-                {
-                    Role = m.Role,
-                    Content = note + m.Content,
-                    DisplayContent = m.DisplayContent,
-                    AskedWhile = m.AskedWhile,
-                    Images = m.Images,
-                    Documents = null,
-                    Timestamp = m.Timestamp,
-                };
+
+                var kept = SentCopies(m, newer);
+                if (kept.Count == m.Documents.Count) continue;
+                var left = m.Documents.Where(d => !kept.Contains(d)).Select(Named);
+                var dupNote = "[The user attached " + string.Join(", ", left) +
+                              " here too; a newer copy is attached to a later message, so this one is left out.]\n";
+                result[i] = CopyWith(m, dupNote, kept.Count > 0 ? kept : null);
             }
             return result;
+        }
+
+        /// <summary>A document that goes with the next questions, and how many more.</summary>
+        public sealed class StillSentDocument
+        {
+            public DocumentAttachment Document;
+            /// <summary>The question it was attached to.</summary>
+            public ChatMessage Question;
+            /// <summary>How many more questions it goes with: 1 or 2.</summary>
+            public int QuestionsLeft;
+        }
+
+        /// <summary>
+        /// The documents the next question will still send, oldest first, each
+        /// with how many more questions it goes with: what the chat shows above
+        /// the box after the chip has left the strip (211). Leaves out an older
+        /// copy of a file attached again, and a PDF whose bytes are gone (from a
+        /// saved chat), which is no longer sent. Reads only the last few
+        /// questions, however long the chat.
+        /// </summary>
+        public static List<StillSentDocument> StillSent(List<ChatMessage> history)
+        {
+            var result = new List<StillSentDocument>();
+            if (history == null) return result;
+            var newer = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var questionsSeen = 0;
+            for (var i = history.Count - 1; i >= 0; i--)
+            {
+                var m = history[i];
+                if (m == null || m.Role != ChatRole.User) continue;
+                questionsSeen++;
+                // The next question is one more: a document on the newest question
+                // goes with QuestionsPerDocument - 1 more.
+                var left = QuestionsPerDocument - questionsSeen;
+                if (left <= 0) break;
+                if (!m.HasDocuments) continue;
+                var kept = SentCopies(m, newer);
+                for (var j = kept.Count - 1; j >= 0; j--)
+                {
+                    var d = kept[j];
+                    if (d.MimeType != null && d.Data == null) continue;
+                    result.Add(new StillSentDocument { Document = d, Question = m, QuestionsLeft = left });
+                }
+            }
+            result.Reverse();
+            return result;
+        }
+
+        /// <summary>
+        /// This question's documents that no newer one replaces, in their order;
+        /// adds their keys to <paramref name="newer"/>. Within one question the
+        /// later copy wins too.
+        /// </summary>
+        private static List<DocumentAttachment> SentCopies(ChatMessage m, HashSet<string> newer)
+        {
+            var kept = new List<DocumentAttachment>(m.Documents.Count);
+            for (var j = m.Documents.Count - 1; j >= 0; j--)
+            {
+                var d = m.Documents[j];
+                if (d == null) continue;
+                if (newer.Add(SameFileKey(d))) kept.Add(d);
+            }
+            kept.Reverse();
+            return kept;
+        }
+
+        /// <summary>Name and size: a file attached again, as PDF or as text.</summary>
+        public static string SameFileKey(DocumentAttachment d) =>
+            (d.FileName ?? "") + "|" + d.FileSize.ToString(CultureInfo.InvariantCulture);
+
+        private static string Named(DocumentAttachment d)
+        {
+            var name = d.FileName ?? "a document";
+            return d.Pages > 0 ? name + " (" + d.Pages + (d.Pages == 1 ? " page)" : " pages)") : name;
+        }
+
+        private static ChatMessage CopyWith(ChatMessage m, string note, List<DocumentAttachment> documents) => new ChatMessage
+        {
+            Role = m.Role,
+            Content = note + m.Content,
+            DisplayContent = m.DisplayContent,
+            AskedWhile = m.AskedWhile,
+            Images = m.Images,
+            Documents = documents,
+            Timestamp = m.Timestamp,
+        };
+
+        /// <summary>
+        /// The tail of a sent message's attachment line for a PDF: "as PDF" or
+        /// "as text", so the chat shows how each went (211). Null for other files.
+        /// </summary>
+        public static string SentAs(DocumentAttachment d)
+        {
+            if (d == null || !(d.FileName ?? "").EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return null;
+            return d.MimeType != null ? "as PDF" : "as text";
         }
     }
 }
