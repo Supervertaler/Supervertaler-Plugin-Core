@@ -43,8 +43,86 @@ namespace Supervertaler.Core
                     if (AppearsInText(rawSourceText, sign)) continue;
                     seen.Add(sign);
                 }
-            return seen.ToList();
+            return SortSigns(seen);
         }
+
+        /// <summary>
+        /// Reference signs in number order - 6, 7, 8, 9, 10, not the order a model
+        /// happened to read them in, nor 10 before 6. A sign that starts with a
+        /// number sorts by that number and then by what follows it (12, 12a, 12b,
+        /// 13); signs with no leading number ("A", "X'") come after, alphabetically.
+        /// Digits are compared by length and then text, so no sign is too long to sort.
+        /// </summary>
+        public static List<string> SortSigns(IEnumerable<string> signs)
+        {
+            return (signs ?? Enumerable.Empty<string>())
+                .Where(s => s != null)
+                .OrderBy(s => s, SignOrder.Instance)
+                .ToList();
+        }
+
+        private sealed class SignOrder : IComparer<string>
+        {
+            internal static readonly SignOrder Instance = new SignOrder();
+
+            public int Compare(string a, string b)
+            {
+                a = (a ?? "").Trim(); b = (b ?? "").Trim();
+                var da = LeadingDigits(a); var db = LeadingDigits(b);
+                if (da.Length > 0 != db.Length > 0) return da.Length > 0 ? -1 : 1;
+                if (da.Length > 0)
+                {
+                    var na = da.TrimStart('0'); var nb = db.TrimStart('0');
+                    var c = na.Length.CompareTo(nb.Length);
+                    if (c == 0) c = string.CompareOrdinal(na, nb);
+                    if (c != 0) return c;
+                }
+                var r = StringComparer.OrdinalIgnoreCase.Compare(a.Substring(da.Length), b.Substring(db.Length));
+                return r != 0 ? r : string.CompareOrdinal(a, b);
+            }
+
+            private static string LeadingDigits(string s)
+            {
+                int n = 0;
+                while (n < s.Length && s[n] >= '0' && s[n] <= '9') n++;
+                return s.Substring(0, n);
+            }
+        }
+
+        /// <summary>
+        /// What the Figure column shows: the image's whole caption ("Figure 2 –
+        /// Connections, seen from below") when the document has one that names
+        /// the figure, else the label alone. The label is cut at the first comma
+        /// or full stop on purpose - it is what figure numbers are matched on -
+        /// so showing it here cut a caption short. A caption that does not
+        /// contain the label is not shown instead of it: the label is the one
+        /// thing a reader matches against the drawing.
+        /// </summary>
+        internal static string FigureCell(string label, ExtractedImage img)
+        {
+            var caption = Flat(img?.Caption);
+            if (caption.Length > 0 && !string.IsNullOrWhiteSpace(label)
+                && caption.IndexOf(label.Trim(), StringComparison.OrdinalIgnoreCase) >= 0)
+                return caption;
+            return label;
+        }
+
+        /// <summary>
+        /// The image's "Figure N shows ..." sentences, without the one that is
+        /// the caption itself when <paramref name="figureCell"/> already shows
+        /// it: the caption names its figure, so it is collected as one of them.
+        /// </summary>
+        internal static string Said(ExtractedImage img, string figureCell)
+        {
+            if (img?.Descriptions == null || img.Descriptions.Count == 0) return "";
+            var shown = Flat(figureCell);
+            return string.Join(" ", img.Descriptions
+                .Where(d => !string.IsNullOrWhiteSpace(d))
+                .Where(d => !string.Equals(Flat(d), shown, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        private static string Flat(string s) =>
+            string.IsNullOrWhiteSpace(s) ? "" : Regex.Replace(s, @"\s+", " ").Trim();
 
         private static bool AppearsInText(string rawSourceText, string sign)
         {
@@ -170,14 +248,14 @@ namespace Supervertaler.Core
                 {
                     var v = d.Visions[i];
                     var img = i < d.Images.Count ? d.Images[i] : null;
-                    var said = "";
-                    if (img != null && img.Descriptions != null && img.Descriptions.Count > 0) said = string.Join(" ", img.Descriptions);
+                    var figure = FigureCell(v.Label, img);
+                    var said = Said(img, figure);
                     if (said.Length == 0) said = "–";
                     var saw = !string.IsNullOrEmpty(v.Error) ? "*not analysed: " + v.Error + "*"
                             : (string.IsNullOrWhiteSpace(v.Caption) ? "–" : v.Caption);
                     if (string.IsNullOrEmpty(v.Error) && !string.IsNullOrWhiteSpace(v.Note)) saw += " *(" + v.Note + ")*";
-                    var signs = v.SignsInDrawing != null && v.SignsInDrawing.Count > 0 ? string.Join(", ", v.SignsInDrawing) : "–";
-                    sb.AppendLine("| " + Cell(v.Label) + " | " + Cell(v.FileName) + " | " + Cell(said) + " | " + Cell(saw) + " | " + Cell(signs) + " |");
+                    var signs = v.SignsInDrawing != null && v.SignsInDrawing.Count > 0 ? string.Join(", ", SortSigns(v.SignsInDrawing)) : "–";
+                    sb.AppendLine("| " + Cell(figure) + " | " + Cell(v.FileName) + " | " + Cell(said) + " | " + Cell(saw) + " | " + Cell(signs) + " |");
                 }
                 foreach (var w in d.WithoutImage)
                     sb.AppendLine("| " + Cell(w.Key) + " | – | " + Cell(w.Value) + " | *no image file for this figure* | – |");
@@ -244,12 +322,12 @@ namespace Supervertaler.Core
                 {
                     // Not truncated: this file is read by the model and by a Markdown
                     // previewer, and both want the whole sentence.
-                    var desc = "";
-                    if (img.Descriptions != null && img.Descriptions.Count > 0) desc = string.Join(" ", img.Descriptions);
+                    var figure = FigureCell(img.Label ?? ("image " + img.Ordinal), img);
+                    var desc = Said(img, figure);
                     if (string.IsNullOrWhiteSpace(desc)) desc = "–";
                     desc = desc.Replace("\r", " ").Replace("\n", " ").Replace("|", "\\|").Trim();
                     var part = (img.PartName ?? "").Replace("/word/", "").Replace("|", "\\|");
-                    sb.AppendLine("| " + (img.Label ?? ("image " + img.Ordinal)) + " | " + part + " | " + desc + " |");
+                    sb.AppendLine("| " + Cell(figure) + " | " + part + " | " + desc + " |");
                     wrote++;
                 }
                 sb.AppendLine();
