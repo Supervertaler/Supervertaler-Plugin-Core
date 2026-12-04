@@ -24,6 +24,7 @@ namespace Supervertaler.Core.SuperVault.Tests
             if (filter == "child") return LearnTests.Child(args.Skip(1).ToArray());
             if (filter == "learnscale") return LearnScale.Run(args.Skip(1).ToArray());
             if (filter == "limits") return Limits.Run(args.Skip(1).ToArray());
+            if (filter == "browsescale") return BrowseTests.Scale(args.Skip(1).ToArray());
             if (filter == "metascale") return MetaScale.Run(args.Skip(1).ToArray());
             if (filter == "workbenchlist")
             {

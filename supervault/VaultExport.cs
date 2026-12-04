@@ -119,7 +119,11 @@ namespace Supervertaler.Core.SuperVault
         /// ("en|nl", as <see cref="VaultHolding.Pair"/>), null for all; <paramref name="origins"/> to those origins
         /// ("" for units without one), null for all. Throws on failure or when cancelled, leaving no file behind.
         /// </summary>
-        public static VaultExportResult Export(string store, string tmxPath, string pair, ICollection<string> origins, Action<string> progress, CancellationToken cancel)
+        public static VaultExportResult Export(string store, string tmxPath, string pair, ICollection<string> origins, Action<string> progress, CancellationToken cancel) =>
+            Export(store, tmxPath, new VaultFilter { Pair = pair, Origins = origins }, progress, cancel);
+
+        /// <summary>Exports the units <paramref name="where"/> takes (null: all), streaming, as above.</summary>
+        public static VaultExportResult Export(string store, string tmxPath, VaultFilter where, Action<string> progress, CancellationToken cancel)
         {
             if (!File.Exists(store)) throw new FileNotFoundException("EverTM is empty: there is nothing to export.", store);
             tmxPath = System.IO.Path.GetFullPath(tmxPath);
@@ -134,29 +138,8 @@ namespace Supervertaler.Core.SuperVault
                 using (var cmd = c.CreateCommand())
                 {
                     cmd.Transaction = tx;
-                    var where = new List<string>();
-                    if (origins != null)
-                    {
-                        // The choice goes into a temporary table (allowed on a read-only connection): no origin ever becomes
-                        // part of the SQL text, and there is no limit on how many.
-                        cmd.CommandText = "CREATE TEMP TABLE chosen (origin TEXT PRIMARY KEY)";
-                        cmd.ExecuteNonQuery();
-                        cmd.CommandText = "INSERT OR IGNORE INTO chosen VALUES ($o)";
-                        var p = cmd.Parameters.Add("$o", SqliteType.Text);
-                        foreach (var o in origins) { p.Value = o ?? ""; cmd.ExecuteNonQuery(); }
-                        cmd.Parameters.Remove(p);
-                        where.Add("COALESCE(origin, '') IN (SELECT origin FROM temp.chosen)");
-                    }
-                    if (pair != null)
-                    {
-                        var langs = pair.Split('|');
-                        if (langs.Length != 2) throw new ArgumentException("A language pair is two base languages, as \"en|nl\".", nameof(pair));
-                        where.Add("lang_a = $a AND lang_b = $b");
-                        cmd.Parameters.AddWithValue("$a", langs[0]);
-                        cmd.Parameters.AddWithValue("$b", langs[1]);
-                    }
-                    var filter = where.Count == 0 ? "" : " WHERE " + string.Join(" AND ", where);
-                    cmd.CommandText = "SELECT count(*) FROM units" + filter;
+                    var filter = (where ?? new VaultFilter()).Where(cmd);
+                    cmd.CommandText = "SELECT count(*) FROM units u" + filter;
                     long total = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
                     cmd.CommandText = "SELECT lang_a, text_a, lang_b, text_b, variant, origin, added, created, changed, " +
                                       "(SELECT value FROM vals WHERE id = u.created_by), (SELECT value FROM vals WHERE id = u.changed_by), " +
