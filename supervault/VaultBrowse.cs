@@ -162,6 +162,34 @@ namespace Supervertaler.Core.SuperVault
             }
         }
 
+        /// <summary>
+        /// Which language codes and directions the units this filter takes were stored with: one GROUP BY over them
+        /// (about as long as <see cref="Count"/>), so call it off the UI thread. Stop interrupts SQLite.
+        /// </summary>
+        public VaultCodeCounts Codes(string store, CancellationToken cancel)
+        {
+            var counts = new VaultCodeCounts();
+            if (!System.IO.File.Exists(store)) return counts;
+            using (var c = VaultStore.Open(store, readOnly: true))
+            using (var cmd = c.CreateCommand())
+            using (cancel.Register(() => { try { SQLitePCL.raw.sqlite3_interrupt(c.Handle); } catch { } }))
+            {
+                try
+                {
+                    var where = Where(cmd);
+                    cmd.CommandText = "SELECT lang_a, lang_b, variant, count(*) FROM units u" + where + " GROUP BY 1, 2, 3";
+                    using (var r = cmd.ExecuteReader())
+                        while (r.Read())
+                        {
+                            var (src, _, trg, _) = VaultExport.Orient(r.GetString(0), "", r.GetString(1), "", r.IsDBNull(2) ? null : r.GetString(2));
+                            counts.Add(src, trg, r.GetInt64(3));
+                        }
+                }
+                catch (SqliteException ex) when (ex.SqliteErrorCode == 9) { throw new OperationCanceledException(cancel); }
+            }
+            return counts;
+        }
+
         static string EscapeLike(string s) => s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
     }
 
@@ -386,5 +414,50 @@ namespace Supervertaler.Core.SuperVault
         {
             lock (_lock) { try { _c.Dispose(); } catch { } }
         }
+    }
+    /// <summary>The language codes and directions a set of units was stored with (<see cref="VaultFilter.Codes"/>).</summary>
+    public sealed class VaultCodeCounts
+    {
+        /// <summary>Base language ("nl") to its codes as stored ("nl", "nl-NL", "nl-BE") and their units.</summary>
+        public readonly Dictionary<string, Dictionary<string, long>> ByLanguage = new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
+        /// <summary>Base language to the units stored with it as the source.</summary>
+        public readonly Dictionary<string, long> BySource = new Dictionary<string, long>(StringComparer.Ordinal);
+        public long Units { get; private set; }
+
+        internal void Add(string source, string target, long units)
+        {
+            Units += units;
+            foreach (var code in new[] { source, target })
+            {
+                var lang = VaultMarkup.BaseLanguage(code);
+                if (!ByLanguage.TryGetValue(lang, out var codes)) ByLanguage[lang] = codes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                codes.TryGetValue(code, out var n);
+                codes[code] = n + units;
+            }
+            var s = VaultMarkup.BaseLanguage(source);
+            BySource.TryGetValue(s, out var m);
+            BySource[s] = m + units;
+        }
+
+        /// <summary>The codes of <paramref name="lang"/>, most units first.</summary>
+        public List<(string Code, long Units)> CodesOf(string lang) =>
+            ByLanguage.TryGetValue(lang ?? "", out var codes)
+                ? codes.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => (kv.Key, kv.Value)).ToList()
+                : new List<(string, long)>();
+
+        /// <summary>
+        /// The code to propose for a file of one pair: the commonest code with a country or region ("nl-NL"), since a
+        /// TM in another tool is nearly always made for one; the language alone ("nl") when the units have none.
+        /// </summary>
+        public string DefaultCode(string lang)
+        {
+            var codes = CodesOf(lang);
+            foreach (var (code, _) in codes) if (code.Contains("-") && !string.Equals(code, lang, StringComparison.OrdinalIgnoreCase)) return code;
+            return codes.Count > 0 ? codes[0].Code : lang;
+        }
+
+        /// <summary>"nl 868,488, nl-NL 6,393, nl-BE 1,090".</summary>
+        public string Describe(string lang, CultureInfo culture) =>
+            string.Join(", ", CodesOf(lang).Select(c => c.Code + " " + c.Units.ToString("N0", culture)));
     }
 }

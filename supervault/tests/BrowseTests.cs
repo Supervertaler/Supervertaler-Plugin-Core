@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -230,6 +231,67 @@ namespace Supervertaler.Core.SuperVault.Tests
             A.Eq(2L, all.Units, "pair + origin");
         }
 
+        public static void CodesAreCountedPerLanguage()
+        {
+            var lib = Filled("browse-codes");
+            var counts = EnNl().Codes(lib.StorePath, CancellationToken.None);
+            A.Eq(6L, counts.Units, "six en-nl units");
+            A.Eq("nl 4, nl-NL 2", counts.Describe("nl", CultureInfo.InvariantCulture), "Dutch codes as stored");
+            A.Eq("en 4, en-GB 2", counts.Describe("en", CultureInfo.InvariantCulture), "English codes as stored");
+            A.Eq(5L, counts.BySource["en"], "five stored English first");
+            A.Eq(1L, counts.BySource["nl"], "one stored Dutch first");
+            A.Eq("nl-NL", counts.DefaultCode("nl"), "the proposed code has a country, though plain nl is commoner");
+            A.Eq("de", new VaultCodeCounts().DefaultCode("de"), "no units: the language itself");
+            var acme = EnNl(); acme.Fields[VaultFields.Client] = new List<string> { "Other" };
+            A.Eq("nl 2", acme.Codes(lib.StorePath, CancellationToken.None).Describe("nl", CultureInfo.InvariantCulture), "the filter applies");
+        }
+
+        public static void ExportOnePairWritesOneDirectionAndOneCodePerLanguage()
+        {
+            var lib = Filled("browse-onepair");
+            var tmx = Path.Combine(Scratch.Folder("browse-onepair-out"), "nl-be.tmx");
+            var codes = new VaultExportCodes { Source = "nl-BE", Target = "en-US" };   // codes none of the units has
+            var r = VaultExport.Export(lib.StorePath, tmx, EnNl(), null, CancellationToken.None, codes);
+            A.Eq(6L, r.Units, "six units");
+            var doc = new XmlDocument(); doc.Load(tmx);
+            A.Eq("nl-BE", doc.SelectSingleNode("/tmx/header/@srclang").Value, "the header names the one source language");
+            foreach (XmlElement tu in doc.SelectNodes("//tu"))
+            {
+                var tuvs = tu.SelectNodes("tuv");
+                A.Eq("nl-BE", tu.GetAttribute("srclang"), "every tu nl-BE first");
+                A.Eq("nl-BE", ((XmlElement)tuvs[0]).GetAttribute("xml:lang"), "Dutch first");
+                A.Eq("en-US", ((XmlElement)tuvs[1]).GetAttribute("xml:lang"), "English second");
+            }
+            var pump = doc.SelectSingleNode("//tu[tuv/seg='The pump starts.']");
+            A.Eq("De pomp start.", pump.SelectSingleNode("tuv[1]/seg").InnerText, "a unit stored English first now has its Dutch first");
+            var press = doc.SelectSingleNode("//tu[contains(tuv[1]/seg, 'Druk op')]");
+            A.True(press != null && press.SelectNodes("tuv[1]/seg/bpt").Count == 1 && press.SelectNodes("tuv[2]/seg/bpt").Count == 1, "tags kept on both sides");
+
+            // EverTM counts every variant as one language: the file gives back the same six units.
+            var again = VaultLibrary.For(Scratch.Folder("browse-onepair-again"));
+            var imp = again.Import((store, p, c) => VaultTmx.Import(store, tmx, p, c), null, CancellationToken.None);
+            A.Eq(6L, imp.Added, "re-imported: six units");
+            var dup = lib.Import((store, p, c) => VaultTmx.Import(store, tmx, p, c), null, CancellationToken.None);
+            A.Eq(0L, dup.Added, "into the EverTM it came from: nothing new");
+        }
+
+        public static void ExportCodesThatDoNotFitAreRefused()
+        {
+            var lib = Filled("browse-badcodes");
+            var folder = Scratch.Folder("browse-badcodes-out");
+            var tmx = Path.Combine(folder, "x.tmx");
+            void Refused(VaultFilter f, string s, string t, string what)
+            {
+                A.Throws<ArgumentException>(() => VaultExport.Export(lib.StorePath, tmx, f, null, CancellationToken.None, new VaultExportCodes { Source = s, Target = t }), what);
+                A.True(!File.Exists(tmx) && Directory.GetFiles(folder).Length == 0, what + ": no file, not even a temporary one");
+            }
+            Refused(EnNl(), "de-DE", "en-GB", "German for an en-nl export");
+            Refused(EnNl(), "nl-NL", "nl-BE", "Dutch twice");
+            Refused(EnNl(), "nl NL", "en-GB", "not a code");
+            Refused(new VaultFilter(), "nl-NL", "en-GB", "all language pairs");
+            A.Eq(null, new VaultExportCodes { Source = "en-gb", Target = "NL" }.Problem("en|nl"), "case does not matter");
+        }
+
         /// <summary>
         /// Timings on a COPY of a real store (never the user's own): "browsescale &lt;copy of evertm.db&gt;". Read-only.
         /// Prints counts and times only: field values can be client names.
@@ -246,6 +308,11 @@ namespace Supervertaler.Core.SuperVault.Tests
                 using (var cmd = c.CreateCommand()) { cmd.CommandText = "SELECT lang_a || '|' || lang_b FROM units GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"; pair = (string)cmd.ExecuteScalar(); }
             }
             var src = pair.Split('|')[0];
+            {
+                var sw0 = Stopwatch.StartNew();
+                var codes = new VaultFilter { Pair = pair }.Codes(store, CancellationToken.None);
+                Console.WriteLine($"{"language codes of the pair",-40} {codes.Units,10:N0} units  {sw0.ElapsedMilliseconds,6} ms  ({codes.ByLanguage.Sum(l => l.Value.Count)} codes)");
+            }
             var clients = VaultBrowser.Values(store, VaultFields.Client, null, 5);
             using (var b = new VaultBrowser(store))
             {

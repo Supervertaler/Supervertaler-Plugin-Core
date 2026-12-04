@@ -41,9 +41,33 @@ namespace Supervertaler.Core.SuperVault
     }
 
     /// <summary>
+    /// For an export of one language pair: every unit written <see cref="Source"/> &gt; <see cref="Target"/>, with these
+    /// codes ("nl-NL", "en-GB") whatever variant and direction it was stored with. Only the codes and the order of the
+    /// two sides change; texts, tags, fields and dates do not. EverTM itself counts every variant as one language, so a
+    /// re-import gives the same units either way; another tool's TM usually wants one code per language.
+    /// </summary>
+    public sealed class VaultExportCodes
+    {
+        public string Source, Target;
+
+        /// <summary>Why these codes can't be used for <paramref name="pair"/> ("en|nl"), or null when they can.</summary>
+        public string Problem(string pair)
+        {
+            if (pair == null) return "Choose one language pair to give the file one code per language.";
+            foreach (var code in new[] { Source, Target })
+                if (VaultExport.Culture(code) == null) return "\"" + code + "\" is not a language code (for example nl-NL or en-GB).";
+            string s = VaultMarkup.BaseLanguage(Source), t = VaultMarkup.BaseLanguage(Target);
+            if (s == t || VaultIndex.PairKey(s, t) != pair) return Source + " and " + Target + " are not the two languages of this pair.";
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Writes SuperVault's units to a TMX 1.4 file.
     ///
     /// What is written:
+    ///  - with <see cref="VaultExportCodes"/>: every unit in one direction, with one code per language, and the header's
+    ///    srclang says which; without:
     ///  - each unit in the direction and language variants it was first stored with (column <c>variant</c>, e.g.
     ///    "nl-BE>en-US"), source first; the TU's own <c>srclang</c> says which, since the header can only say
     ///    <c>*all*</c> for a memory that holds both directions;
@@ -122,10 +146,16 @@ namespace Supervertaler.Core.SuperVault
         public static VaultExportResult Export(string store, string tmxPath, string pair, ICollection<string> origins, Action<string> progress, CancellationToken cancel) =>
             Export(store, tmxPath, new VaultFilter { Pair = pair, Origins = origins }, progress, cancel);
 
-        /// <summary>Exports the units <paramref name="where"/> takes (null: all), streaming, as above.</summary>
-        public static VaultExportResult Export(string store, string tmxPath, VaultFilter where, Action<string> progress, CancellationToken cancel)
+        /// <summary>
+        /// Exports the units <paramref name="where"/> takes (null: all), streaming, as above: each as stored, or with
+        /// <paramref name="codes"/> every unit in one direction with those codes (<paramref name="where"/> must name the pair).
+        /// </summary>
+        public static VaultExportResult Export(string store, string tmxPath, VaultFilter where, Action<string> progress, CancellationToken cancel, VaultExportCodes codes = null)
         {
             if (!File.Exists(store)) throw new FileNotFoundException("EverTM is empty: there is nothing to export.", store);
+            var problem = codes?.Problem(where?.Pair);
+            if (problem != null) throw new ArgumentException(problem);
+            if (codes != null) codes = new VaultExportCodes { Source = Culture(codes.Source), Target = Culture(codes.Target) };
             tmxPath = System.IO.Path.GetFullPath(tmxPath);
             var folder = System.IO.Path.GetDirectoryName(tmxPath);
             if (!Directory.Exists(folder)) throw new DirectoryNotFoundException("The folder " + folder + " does not exist.");
@@ -157,7 +187,7 @@ namespace Supervertaler.Core.SuperVault
                     using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16))
                     using (var w = XmlWriter.Create(stream, settings))
                     {
-                        WriteHeader(w);
+                        WriteHeader(w, codes?.Source ?? "*all*");
                         units = 0;
                         var xs = new Dictionary<string, int>(StringComparer.Ordinal);
                         using (var r = cmd.ExecuteReader())
@@ -183,7 +213,7 @@ namespace Supervertaler.Core.SuperVault
                                 if (!r.IsDBNull(5)) unit.Props.Add((OriginProp, r.GetString(5)));
                                 if (!r.IsDBNull(6) && DateTime.TryParse(r.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var added))
                                     unit.Props.Add((AddedProp, TmxDate(added)));
-                                WriteTu(w, unit, xs);
+                                WriteTu(w, unit, xs, codes);
                                 units++;
                             }
                         cancel.ThrowIfCancellationRequested();
@@ -215,7 +245,7 @@ namespace Supervertaler.Core.SuperVault
         /// <summary>Tests only: called at named points ("rename"); throw to simulate a failure there.</summary>
         internal static Action<string> FailPoint = null;
 
-        static void WriteHeader(XmlWriter w)
+        static void WriteHeader(XmlWriter w, string srclang)
         {
             w.WriteStartDocument();
             w.WriteWhitespace("\n");
@@ -228,7 +258,7 @@ namespace Supervertaler.Core.SuperVault
             w.WriteAttributeString("segtype", "sentence");
             w.WriteAttributeString("o-tmf", "EverTM");
             w.WriteAttributeString("adminlang", "en-US");
-            w.WriteAttributeString("srclang", "*all*");   // each TU says its own source language
+            w.WriteAttributeString("srclang", srclang);   // "*all*": each TU says its own source language
             w.WriteAttributeString("datatype", "plaintext");
             w.WriteAttributeString("creationdate", TmxDate(DateTime.UtcNow));
             w.WriteEndElement();
@@ -257,10 +287,15 @@ namespace Supervertaler.Core.SuperVault
                 w.WriteAttributeString(attribute, TmxDate(when));
         }
 
-        /// <summary>One unit as a &lt;tu&gt;, in the direction and variants it was first stored with.</summary>
-        internal static void WriteTu(XmlWriter w, VaultExportUnit u, Dictionary<string, int> xs)
+        /// <summary>One unit as a &lt;tu&gt;, in the direction and variants it was first stored with, or as <paramref name="codes"/> say.</summary>
+        internal static void WriteTu(XmlWriter w, VaultExportUnit u, Dictionary<string, int> xs, VaultExportCodes codes = null)
         {
             var (srcCulture, srcText, trgCulture, trgText) = Orient(u.LangA, u.TextA, u.LangB, u.TextB, u.Variant);
+            if (codes != null)
+            {
+                if (VaultMarkup.BaseLanguage(srcCulture) != VaultMarkup.BaseLanguage(codes.Source)) (srcText, trgText) = (trgText, srcText);
+                (srcCulture, trgCulture) = (codes.Source, codes.Target);
+            }
             w.WriteWhitespace("\n");
             w.WriteStartElement("tu");
             w.WriteAttributeString("srclang", srcCulture);
@@ -318,7 +353,7 @@ namespace Supervertaler.Core.SuperVault
         }
 
         /// <summary>"nl_BE" → "nl-BE"; null when empty or not a plausible language code.</summary>
-        static string Culture(string c)
+        internal static string Culture(string c)
         {
             c = c?.Trim().Replace('_', '-');
             if (string.IsNullOrEmpty(c) || c.Length > 35) return null;

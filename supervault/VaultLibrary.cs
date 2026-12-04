@@ -543,10 +543,12 @@ namespace Supervertaler.Core.SuperVault
             StartJob("export", cancel => VaultExport.Export(StorePath, tmxPath, pair, origins, p => _progress = p, cancel).ToString(), done);
 
         /// <summary>As above, for the units <paramref name="filter"/> takes (fields, dates, a search: the export window's filters, or the EverTM browser's).</summary>
-        public bool StartExport(string tmxPath, VaultFilter filter, Action<string> done = null)
+        // With codes: every unit in one direction with one code per language (VaultExportCodes).
+        public bool StartExport(string tmxPath, VaultFilter filter, Action<string> done = null, VaultExportCodes codes = null)
         {
             filter = filter?.Copy();
-            return StartJob("export", cancel => VaultExport.Export(StorePath, tmxPath, filter, p => _progress = p, cancel).ToString(), done);
+            codes = codes == null ? null : new VaultExportCodes { Source = codes.Source, Target = codes.Target };
+            return StartJob("export", cancel => VaultExport.Export(StorePath, tmxPath, filter, p => _progress = p, cancel, codes).ToString(), done);
         }
 
         /// <summary>The last background job's outcome in this process: its summary, or the error.</summary>
