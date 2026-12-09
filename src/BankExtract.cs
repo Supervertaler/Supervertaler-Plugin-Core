@@ -106,8 +106,24 @@ namespace Supervertaler.Core
             // ---- 1. terminology, deterministic ----------------------------------
             var termTexts = new List<string>(full.TerminologyArticles);
             if (!string.IsNullOrWhiteSpace(full.SharedTerminologyText)) termTexts.Add(full.SharedTerminologyText);
+            if (!string.IsNullOrWhiteSpace(full.ProjectText)) termTexts.Add(full.ProjectText);
 
             var doc = new DocumentTerms(documentText, TerminologyFilter.LongestTerm(termTexts));
+
+            // The project file is never chosen away, like the client's brief: only
+            // its table rows are narrowed to the document. Its reference
+            // translations are prose, which the filter keeps as written.
+            if (!string.IsNullOrWhiteSpace(full.ProjectText))
+            {
+                var filtered = TerminologyFilter.Filter(full.ProjectText, doc, out var kept, out var total);
+                if (total > 0)
+                {
+                    full.ProjectText = string.IsNullOrWhiteSpace(filtered) ? null : filtered;
+                    result.Report.Add("Terminology (" + (full.ProjectPath ?? MemoryBanks.ProjectsFolder) + "): "
+                        + kept.ToString("N0", CultureInfo.InvariantCulture) + " of "
+                        + total.ToString("N0", CultureInfo.InvariantCulture) + " rows occur in this document.");
+                }
+            }
 
             for (var i = 0; i < full.TerminologyArticles.Count; i++)
             {

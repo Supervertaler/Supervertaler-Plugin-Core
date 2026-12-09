@@ -204,7 +204,10 @@ namespace Supervertaler.Core
         /// <para>One thing here selects: files written for one target language
         /// (style.nl-BE.md) are sent only when <paramref name="targetLang"/> is that
         /// language, and every one of them when it is not known - see
-        /// <see cref="BankLanguageFiles"/>. Otherwise projectName, sourceLang and
+        /// <see cref="BankLanguageFiles"/>. <paramref name="projectName"/> picks the
+        /// project file, <c>projects/&lt;project name&gt;.md</c> in this bank, sent
+        /// with this project's jobs only (<see cref="MemoryBanks.ProjectsFolder"/>).
+        /// Otherwise sourceLang and
         /// queryText are not used, and domain only labels the result
         /// (DomainName). A per-document selection is BankExtract's job.</para>
         /// </summary>
@@ -267,6 +270,18 @@ namespace Supervertaler.Core
                     ctx.ExtraArticles.Add(extra.Key);
                     ctx.ExtraPaths.Add(extra.Value);
                 }
+            }
+
+            // The project's own file, inside this bank (MemoryBanks.ProjectsFolder),
+            // even when the bank's own files are missing. Not for _shared: it goes
+            // with every client, so nothing in it is one project's.
+            if (!IsSharedBank && Directory.Exists(_vaultDir))
+            {
+                var projectPath = MemoryBanks.ProjectFilePath(projectName);
+                ctx.ProjectName = projectPath == null ? null : projectName.Trim();
+                ctx.ProjectPath = projectPath;
+                var text = projectPath == null ? null : ReadProjectFile(_vaultDir, projectPath, projectName);
+                ctx.ProjectText = ForUse(text, projectPath);
             }
 
             // ── The shared bank, always loaded alongside ─────────────
@@ -354,6 +369,30 @@ namespace Supervertaler.Core
             }
             catch { /* a bank we cannot enumerate is not an error, just empty */ }
             return result;
+        }
+
+        /// <summary>
+        /// The project file (<paramref name="relativePath"/>, as
+        /// <see cref="MemoryBanks.ProjectFilePath"/> makes it), or null when it is
+        /// missing, empty or still just the skeleton a write started it with.
+        /// </summary>
+        private static string ReadProjectFile(string bankDir, string relativePath, string projectName)
+        {
+            try
+            {
+                var path = Path.Combine(bankDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(path)) return null;
+                var text = File.ReadAllText(path);
+                if (string.IsNullOrWhiteSpace(text)) return null;
+
+                var skeleton = new HashSet<string>(SubstantiveLines(MemoryBanks.ProjectSkeleton(projectName)), StringComparer.Ordinal);
+                if (SubstantiveLines(text).All(skeleton.Contains)) return null;
+                return text.Trim();
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         /// <summary>Bank folder name, used as the context's display label.</summary>
@@ -493,9 +532,15 @@ namespace Supervertaler.Core
         /// at the top rather than a rewording of every rule. Layers absent from
         /// this request are left out.
         /// </summary>
-        public static List<string> PrecedenceLayers(bool hasClient, bool hasShared)
+        public static List<string> PrecedenceLayers(bool hasClient, bool hasShared) =>
+            PrecedenceLayers(false, hasClient, hasShared);
+
+        /// <summary>As above, with the project file (<see cref="MemoryBanks.ProjectsFolder"/>)
+        /// at the top: it is the most specific source, and holds for this project only.</summary>
+        public static List<string> PrecedenceLayers(bool hasProject, bool hasClient, bool hasShared)
         {
             var layers = new List<string>();
+            if (hasProject) layers.Add("The project section of this # SUPERMEMORY block: notes for this project only.");
             if (hasClient) layers.Add("The client section of this # SUPERMEMORY block, including its term decisions.");
             layers.Add("The # TERMBASE section, where this request has one.");
             if (hasShared) layers.Add("The house defaults in this # SUPERMEMORY block.");
@@ -551,7 +596,9 @@ namespace Supervertaler.Core
                 ctx.ExtraPaths.Exists(p => BankLanguageFiles.TagOf(System.IO.Path.GetFileName(p ?? "")) != null) ||
                 ctx.SharedExtraPaths.Exists(p => BankLanguageFiles.TagOf(System.IO.Path.GetFileName(p ?? "")) != null);
 
-            AppendPrecedence(sb, PrecedenceLayers(hasClient, hasShared), hasLanguageFiles);
+            bool hasProject = !string.IsNullOrWhiteSpace(ctx.ProjectText);
+
+            AppendPrecedence(sb, PrecedenceLayers(hasProject, hasClient, hasShared), hasLanguageFiles);
 
             if (hasShared)
             {
@@ -610,6 +657,18 @@ namespace Supervertaler.Core
                     ? System.IO.Path.GetFileName(ctx.ExtraPaths[i])
                     : "Reference";
                 AppendSection(sb, title, null, ctx.ExtraArticles[i]);
+            }
+
+            if (hasProject)
+            {
+                sb.AppendLine();
+                sb.AppendLine("---");
+                sb.AppendLine();
+                sb.AppendLine("# Project: " + (ctx.ProjectName ?? "current"));
+                sb.AppendLine();
+                sb.AppendLine("**For this project only. Overrides the client section"
+                    + (hasShared ? " and the house defaults" : "") + " above.**");
+                AppendSection(sb, "Project notes", null, ctx.ProjectText);
             }
 
             // Name what the budget cut, inside the block itself. This reaches
@@ -1090,8 +1149,20 @@ namespace Supervertaler.Core
         public string SharedTerminologyText { get; set; }
         public string SharedStyleText { get; set; }
 
+        // ── The project file, inside the active bank ──────────────────────
+        /// <summary>The project the file was looked for, as the product named it; null when none was given.</summary>
+        public string ProjectName { get; set; }
+
+        /// <summary>Its bank-relative path (<c>projects/PROJ-001.md</c>), set whenever a
+        /// project was given, so a report can say where it would be.</summary>
+        public string ProjectPath { get; set; }
+
+        /// <summary>Its text, or null when there is none (or nothing but the skeleton).</summary>
+        public string ProjectText { get; set; }
+
         /// <summary>True if any KB content was loaded.</summary>
         public bool HasContent =>
+            !string.IsNullOrWhiteSpace(ProjectText) ||
             !string.IsNullOrWhiteSpace(ClientProfileText) ||
             !string.IsNullOrWhiteSpace(StyleGuideText) ||
             TerminologyArticles.Count > 0 ||
@@ -1108,6 +1179,7 @@ namespace Supervertaler.Core
             get
             {
                 int chars = 0;
+                if (ProjectText != null) chars += ProjectText.Length;
                 if (ClientProfileText != null) chars += ClientProfileText.Length;
                 if (StyleGuideText != null) chars += StyleGuideText.Length;
                 foreach (var t in TerminologyArticles) chars += t.Length;
@@ -1219,6 +1291,20 @@ namespace Supervertaler.Core
                 }
             }
 
+            // The project file after all of the client's own files: it wins over
+            // them for this project, so it is the more important. Its terminology
+            // rows are cut first (prose such as its reference translations is
+            // never cut by rows); dropped whole only if that is not enough.
+            if (EstimatedTokens > maxTokens && ProjectText != null)
+            {
+                ProjectText = Shrunk(ProjectText, maxTokens, shrinkTerminology);
+                if (EstimatedTokens > maxTokens)
+                {
+                    ProjectText = null;
+                    TrimmedPaths.Add(ProjectPath ?? MemoryBanks.ProjectsFolder);
+                }
+            }
+
             // Last resort: truncate the brief.
             if (EstimatedTokens > maxTokens && ClientProfileText != null)
             {
@@ -1250,6 +1336,8 @@ namespace Supervertaler.Core
         public string GetSummary()
         {
             var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(ProjectText))
+                parts.Add("project file");
             if (!string.IsNullOrWhiteSpace(ClientProfileText))
                 parts.Add("bank: " + (ClientName ?? "active"));
             if (TerminologyArticles.Count > 0)

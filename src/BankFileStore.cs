@@ -141,7 +141,7 @@ namespace Supervertaler.Core
 
         // ── Agent operations ─────────────────────────────────────────────────
 
-        /// <summary>A file at the bank root or in <c>reference/</c>, with its version.</summary>
+        /// <summary>A file at the bank root, in <c>projects/</c> or in <c>reference/</c>, with its version.</summary>
         public BankFileResult Read(string bank, string path)
         {
             var r = new BankFileResult();
@@ -214,7 +214,10 @@ namespace Supervertaler.Core
             lock (WriteLock)
             {
                 if (!TakeChecked(t, ifVersion, r, out var snap)) return r;
-                var doc = snap.Lines;
+                // A new project file starts as every project file does, title first.
+                var doc = !snap.Exists && MemoryBanks.IsProjectFilePath(r.Path)
+                    ? Lines.Parse(MemoryBanks.ProjectSkeleton(ProjectNameOf(r.Path)))
+                    : snap.Lines;
 
                 var headings = FindHeadings(doc.Text, true);
                 var matches = headings
@@ -257,10 +260,23 @@ namespace Supervertaler.Core
         /// file already has, and hands back that row: one row per decision.
         /// </summary>
         public BankFileResult AppendTerminologyRow(string bank, string source, string target, string scope,
+            string note, bool allowShared) =>
+            AppendTerminologyRow(bank, MemoryBankReader.TerminologyFile, source, target, scope, note, allowShared);
+
+        /// <summary>
+        /// As above, into <paramref name="path"/>: <c>terminology.md</c> or a project
+        /// file (<see cref="MemoryBanks.ProjectFilePath"/>), which is created with its
+        /// skeleton when it does not exist yet. The duplicate check is within that
+        /// file only: a project row that overrides the client's is the point.
+        /// </summary>
+        public BankFileResult AppendTerminologyRow(string bank, string path, string source, string target, string scope,
             string note, bool allowShared)
         {
             var r = new BankFileResult();
-            if (!Resolve(bank, MemoryBankReader.TerminologyFile, true, allowShared, r, out var t)) return r;
+            var isProject = MemoryBanks.IsProjectFilePath(path);
+            if (!isProject && !string.Equals((path ?? "").Trim(), MemoryBankReader.TerminologyFile, StringComparison.OrdinalIgnoreCase))
+                return Fail(r, "Terminology rows go into " + MemoryBankReader.TerminologyFile + " or a project file, not '" + path + "'.");
+            if (!Resolve(bank, path, true, allowShared, r, out var t)) return r;
 
             source = Cell(source);
             target = Cell(target);
@@ -280,7 +296,9 @@ namespace Supervertaler.Core
                 // with, whose one table is exactly where the row belongs.
                 var doc = snap.Exists
                     ? snap.Lines
-                    : Lines.Parse(MemoryBanks.SkeletonBody(MemoryBankReader.TerminologyFile, t.BankName));
+                    : Lines.Parse(isProject
+                        ? MemoryBanks.ProjectSkeleton(ProjectNameOf(r.Path))
+                        : MemoryBanks.SkeletonBody(MemoryBankReader.TerminologyFile, t.BankName));
 
                 var tables = FindTables(doc);
                 var key = Key(source);
@@ -294,14 +312,14 @@ namespace Supervertaler.Core
 
                         r.Row = doc.Text[i].Trim();
                         r.Section = table.Heading;
-                        return Fail(r, "'" + source + "' is already in terminology.md"
+                        return Fail(r, "'" + source + "' is already in " + r.Path
                             + (table.Heading != null ? ", under '" + table.Heading + "'" : "") + ": " + r.Row
                             + "  One row per decision: to change it, edit that row instead of adding another.");
                     }
                 }
 
                 var into = tables.FirstOrDefault(x => x.ScopeColumn >= 2);
-                if (into == null) return Fail(r, NoScopeTable(doc, tables));
+                if (into == null) return Fail(r, NoScopeTable(r.Path, doc, tables));
                 if (note.Length > 0 && into.NoteColumn < 0)
                     return Fail(r, "The table" + (into.Heading != null ? " under '" + into.Heading + "'" : "")
                         + " has no column for a note. Leave 'note' out, or add the row by hand.");
@@ -415,6 +433,26 @@ namespace Supervertaler.Core
             r.Path = rel;
 
             var bankDir = System.IO.Path.Combine(_banksRoot, name);
+
+            if (write && MemoryBanks.IsProjectFilePath(rel) && MemoryBanks.IsSharedName(name))
+            {
+                Fail(r, "'" + name + "' goes with every client's jobs, so it has no project files. "
+                    + "A project file belongs in the project's own bank.");
+                return false;
+            }
+
+            // An approved bank (approved: true in its brief.md) holds only rules the
+            // client signed off: Supervertaler writes nothing into its own files,
+            // only into its project files. The person changes approved rules by hand.
+            if (write && !MemoryBanks.IsProjectFilePath(rel) && MemoryBanks.IsApproved(bankDir))
+            {
+                Fail(r, "'" + name + "' is marked approved (approved: true in its " + MemoryBankReader.BriefFile
+                    + "), so Supervertaler does not change its files. Write to the project's own file instead: "
+                    + MemoryBanks.ProjectsFolder + "/<project name>.md in this bank. To change an approved rule, "
+                    + "the user edits the bank by hand.");
+                return false;
+            }
+
             var full = System.IO.Path.GetFullPath(System.IO.Path.Combine(bankDir, rel.Replace('/', '\\')));
             if (!full.StartsWith(System.IO.Path.GetFullPath(bankDir).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
             {
@@ -456,15 +494,29 @@ namespace Supervertaler.Core
 
             var inReference = parts.Length == 2 &&
                 string.Equals(parts[0], MemoryBankReader.ReferenceFolder, StringComparison.OrdinalIgnoreCase);
+            var inProjects = parts.Length == 2 &&
+                string.Equals(parts[0], MemoryBanks.ProjectsFolder, StringComparison.OrdinalIgnoreCase);
             if (write && inReference)
                 return MemoryBankReader.ReferenceFolder + "/ holds unmodified source material and is never written by these tools.";
-            if (parts.Length > 1 && !inReference)
+            if (parts.Length > 1 && !inReference && !inProjects)
                 return write
-                    ? "Write files at the bank root: only those are read into prompts, so a file in a folder would never be seen."
-                    : "Only files at the bank root and in " + MemoryBankReader.ReferenceFolder + "/ can be read.";
+                    ? "Write files at the bank root or a project file in " + MemoryBanks.ProjectsFolder
+                      + "/: only those are read into prompts, so a file in another folder would never be seen."
+                    : "Only files at the bank root, in " + MemoryBanks.ProjectsFolder + "/ and in "
+                      + MemoryBankReader.ReferenceFolder + "/ can be read.";
 
-            rel = inReference ? MemoryBankReader.ReferenceFolder + "/" + name : name;
+            rel = inReference ? MemoryBankReader.ReferenceFolder + "/" + name
+                : inProjects ? MemoryBanks.ProjectsFolder + "/" + name
+                : name;
             return null;
+        }
+
+        /// <summary>The project name a project file was named after: its file name without <c>.md</c>.</summary>
+        private static string ProjectNameOf(string relativePath)
+        {
+            var name = (relativePath ?? "").Replace('\\', '/');
+            name = name.Substring(name.LastIndexOf('/') + 1);
+            return name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 3) : name;
         }
 
         /// <summary>The bank and bank-relative path of a file the editor opened.</summary>
@@ -937,9 +989,9 @@ namespace Supervertaler.Core
         private static string Cell(string text) =>
             (text ?? "").Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ").Trim();
 
-        private static string NoScopeTable(Lines doc, List<Table> tables)
+        private static string NoScopeTable(string file, Lines doc, List<Table> tables)
         {
-            var sb = new StringBuilder("terminology.md has no table with a Scope column, so there is no table this row clearly belongs in.");
+            var sb = new StringBuilder(file + " has no table with a Scope column, so there is no table this row clearly belongs in.");
             if (tables.Count == 0)
             {
                 sb.Append(" It has no table at all.");

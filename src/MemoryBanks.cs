@@ -120,6 +120,92 @@ namespace Supervertaler.Core
             return cleaned.Trim('.', '_', ' ');
         }
 
+        // ── Project files (from 212) ─────────────────────────────────────────
+        //
+        // One Markdown file per project, inside the client's bank:
+        // <bank>\projects\<project name>.md. Read only with that project's jobs,
+        // on top of the bank and _shared, and it wins over both for that project.
+        // Asked for by an agency whose banks hold only client-approved rules:
+        // what a reviser captures during one job (Quick Add, Add segments) goes
+        // here instead, and so never reaches the client's other projects. Inside
+        // the bank rather than in the Studio project folder (Michael, 9 Dec 2026)
+        // so that every reviser sees it through the team folder, a project
+        // received as a package has it too, and memoQ reads it the same way.
+
+        /// <summary>The folder inside a bank that holds its project files.</summary>
+        public const string ProjectsFolder = "projects";
+
+        /// <summary>
+        /// The key in a bank's <c>brief.md</c> front matter that marks it as
+        /// approved: <c>approved: true</c>. Supervertaler then never writes to the
+        /// bank's own files (only the person, by hand, changes approved rules), and
+        /// Quick Add and Add segments write to the project file instead.
+        /// </summary>
+        public const string ApprovedKey = "approved";
+
+        /// <summary>Longest project file name kept, so a long project name still makes a usable path.</summary>
+        private const int MaxProjectFileStem = 100;
+
+        /// <summary>
+        /// The project file's path inside the bank, with forward slashes
+        /// (<c>projects/PROJ-001 Acme.md</c>), or null when no file name can be made
+        /// from <paramref name="projectName"/>. The project's own name, with only the
+        /// characters a file name cannot hold taken out, so the file is easy to find.
+        /// </summary>
+        public static string ProjectFilePath(string projectName)
+        {
+            var stem = Sanitize(projectName);
+            if (stem.Length > MaxProjectFileStem) stem = stem.Substring(0, MaxProjectFileStem).TrimEnd('.', ' ');
+            if (stem.Length == 0) return null;
+            return ProjectsFolder + "/" + stem + ".md";
+        }
+
+        /// <summary>True for a bank-relative path in <see cref="ProjectsFolder"/> (either slash).</summary>
+        public static bool IsProjectFilePath(string relativePath)
+        {
+            var p = (relativePath ?? "").Replace('\\', '/');
+            var parts = p.Split('/');
+            return parts.Length == 2
+                && string.Equals(parts[0], ProjectsFolder, StringComparison.OrdinalIgnoreCase)
+                && parts[1].Length > 0;
+        }
+
+        /// <summary>
+        /// True when the bank's <c>brief.md</c> says <c>approved: true</c> in its
+        /// front matter. A bank that cannot be read is not approved: the mark
+        /// stops writes, so a missing file must not be taken for one.
+        /// </summary>
+        public static bool IsApproved(string bankDir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(bankDir)) return false;
+                var brief = Path.Combine(bankDir, MemoryBankReader.BriefFile);
+                if (!File.Exists(brief)) return false;
+                var head = MemoryBankReader.ReadHead(brief, 4096);
+                return MemoryBankReader.ParseFrontmatter(head).TryGetValue(ApprovedKey, out var value)
+                    && string.Equals((value ?? "").Trim(), "true", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>What a new project file starts with: its title, a line on what it
+        /// is for, and an empty terminology table for Quick Add to fill.</summary>
+        public static string ProjectSkeleton(string projectName)
+        {
+            return "# Project: " + (projectName ?? "").Trim() + "\r\n\r\n" +
+                "Notes for this project only. They are sent with this project's jobs, on\r\n" +
+                "top of the client's bank, and win over it where the two disagree. The\r\n" +
+                "client's other projects never see them.\r\n\r\n" +
+                "## Terminology\r\n\r\n" +
+                "| Source | Target | Scope | Note |\r\n" +
+                "|---|---|---|---|\r\n" +
+                "|  |  |  |  |\r\n";
+        }
+
         public static string SkeletonBody(string fileName, string bankName)
         {
             switch (fileName)
