@@ -134,6 +134,11 @@ namespace Supervertaler.Core
         public int Matched => Files.Count(f => f.Label != null);
         /// <summary>Files whose name gives none; described all the same, without a figure label.</summary>
         public int Unmatched => Files.Count - Matched;
+
+        /// <summary>True when files name figures but the text describes none at
+        /// all: every row's "What the document says" would be empty, and the
+        /// file and the log must say why rather than show a column of dashes.</summary>
+        public bool TextDescribesNoFigure => TextFigures.Count == 0 && Matched > 0;
     }
 
     /// <summary>
@@ -156,22 +161,32 @@ namespace Supervertaler.Core
         /// <summary>The label a row carries when the file name gives no figure number.</summary>
         public const string NoNumberLabel = "no figure number in the file name";
 
+        /// <summary>The note a figures.md carries when the text describes none of its figures.</summary>
+        public const string NoTextNote =
+            "The source text describes none of these figures: no sentence in it opens with a figure number "
+            + "(“Fig. 1 …”, “Figure 1 …”, “Figuur 1 …”), so “What the document says” is empty in every row. "
+            + "Check the source text, or add what each figure shows by hand.";
+
         /// <summary>What the text of several documents says, by figure number, merged.</summary>
         public static SortedDictionary<int, List<string>> MergeDescriptions(IEnumerable<DocxImageSet> documents)
         {
-            var merged = new SortedDictionary<int, List<string>>();
+            return MergeDescriptions(documents, null);
+        }
+
+        /// <summary>
+        /// The same, with what the CAT tool's source segments say merged in
+        /// (from <see cref="FigureCaptions.Collect"/>). The segments are the text
+        /// being translated and are there even when the original document cannot
+        /// be found or read; the documents come first, so their wording is kept
+        /// where both say the same.
+        /// </summary>
+        public static SortedDictionary<int, List<string>> MergeDescriptions(IEnumerable<DocxImageSet> documents, IDictionary<int, List<string>> fromSegments)
+        {
+            var sources = new List<IDictionary<int, List<string>>>();
             foreach (var set in documents ?? Enumerable.Empty<DocxImageSet>())
-            {
-                if (set == null || set.FigureDescriptions == null) continue;
-                foreach (var pair in set.FigureDescriptions)
-                {
-                    List<string> list;
-                    if (!merged.TryGetValue(pair.Key, out list)) { list = new List<string>(); merged[pair.Key] = list; }
-                    foreach (var sentence in pair.Value ?? new List<string>())
-                        if (!list.Contains(sentence)) list.Add(sentence);
-                }
-            }
-            return merged;
+                if (set != null && set.FigureDescriptions != null) sources.Add(set.FigureDescriptions);
+            if (fromSegments != null) sources.Add(fromSegments);
+            return FigureCaptions.Merge(sources.ToArray());
         }
 
         /// <summary>
@@ -287,7 +302,8 @@ namespace Supervertaler.Core
             {
                 Name = "the image files in folder “" + folderName + "”",
                 Intro = "The documents hold no images themselves; these are the image files in the folder chosen in FigureLens. "
-                      + "A figure number comes from the file's name, never from the image.",
+                      + "A figure number comes from the file's name, never from the image."
+                      + (plan.TextDescribesNoFigure ? "\n\n**" + NoTextNote + "**" : ""),
             };
 
             for (int i = 0; i < visions.Count && i < plan.Files.Count; i++)

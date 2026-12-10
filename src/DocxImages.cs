@@ -179,18 +179,6 @@ namespace Supervertaler.Core
         /// <summary>How many paragraphs either side of the image make up the anchor.</summary>
         private const int AnchorWindow = 2;
 
-        /// <summary>A sentence opening by naming a figure: "Figuur 8 toont ...",
-        /// "Figure 3 shows ...", "FIG. 12 is a section through ...". Dutch,
-        /// English and the bare patent form, because the source language is the
-        /// one being described.</summary>
-        private static readonly Regex DescriptionOpener = new Regex(
-            @"^\s*(?:Figuur|Figure|Fig|FIG)\.?\s*(\d+)\s*[A-Za-z]?\b",
-            RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-        /// <summary>Sentence splitter, good enough for this: the openers we care
-        /// about always start a sentence.</summary>
-        private static readonly Regex SentenceSplit = new Regex(@"(?<=[.!?])\s+", RegexOptions.Compiled);
-
         // The image references a paragraph can carry: DrawingML a:blip (r:embed or
         // r:link) and legacy VML v:imagedata (r:id).
         private static readonly Regex ImageRef = new Regex("<(?:a:blip|v:imagedata)\\b[^>]*>", RegexOptions.Compiled);
@@ -265,7 +253,7 @@ namespace Supervertaler.Core
                     var p = paragraphs[i];
                     // The OpenXml original turned a line break into a space; the
                     // structure reader keeps it as a newline for its own callers.
-                    texts[i] = (p.Text ?? "").Replace('\n', ' ').Trim();
+                    texts[i] = ParagraphText(xml, p);
                     rids[i] = ImageRelationshipIds(xml, p);
                     isCaption[i] = p.StyleId != null && CaptionStyleIds.Contains(p.StyleId.Trim());
                 }
@@ -568,65 +556,81 @@ namespace Supervertaler.Core
         // ---- descriptions ------------------------------------------------------------------
 
         /// <summary>
-        /// Figure number to every sentence in the document that describes it.
-        /// Plate labels are excluded - "FIG.8" on its own opens with a figure
-        /// reference but describes nothing.
+        /// What the text says about each figure (see <see cref="FigureCaptions"/>),
+        /// leaving out paragraphs that are only a plate label.
         /// </summary>
         private static Dictionary<int, List<string>> CollectDescriptions(string[] texts)
         {
-            var map = new Dictionary<int, List<string>>();
+            var sentences = new List<string>();
             foreach (var raw in texts)
             {
                 if (string.IsNullOrWhiteSpace(raw)) continue;
                 string dummyLabel; int dummyNum;
                 if (TryPlateLabel(raw, out dummyLabel, out dummyNum)) continue;
+                sentences.Add(raw);
+            }
+            return new Dictionary<int, List<string>>(FigureCaptions.Collect(sentences));
+        }
 
-                foreach (var sentence in SentenceSplit.Split(raw.Trim()))
+        // A paragraph's own text as the structure reader gives it, except that
+        // Word's non-breaking hyphen (<w:noBreakHyphen/>, which the structure
+        // reader drops) is kept as U+2011: dropped, "Figuren 6-11" reads as
+        // "Figuren 611". The structure reader is left alone because its callers
+        // match its text against Studio's segments.
+        private static readonly Regex TextRunWithHyphens = new Regex(
+            "<w:t(?:\\s[^>]*)?>([^<]*)</w:t>|<w:tab/>|<w:br/>|<w:noBreakHyphen/>", RegexOptions.Compiled);
+
+        private static string ParagraphText(string xml, DocxParagraph p)
+        {
+            var plain = (p.Text ?? "").Replace('\n', ' ').Trim();
+            var spans = p.OwnSpans;
+            var hasHyphen = false;
+            for (int i = 0; i + 1 < spans.Count && !hasHyphen; i += 2)
+                if (spans[i + 1] > spans[i] && xml.IndexOf("<w:noBreakHyphen", spans[i], spans[i + 1] - spans[i], StringComparison.Ordinal) >= 0)
+                    hasHyphen = true;
+            if (!hasHyphen) return plain;
+
+            var sb = new StringBuilder();
+            for (int i = 0; i + 1 < spans.Count; i += 2)
+            {
+                if (spans[i + 1] <= spans[i]) continue;
+                foreach (Match m in TextRunWithHyphens.Matches(xml.Substring(spans[i], spans[i + 1] - spans[i])))
                 {
-                    var m = DescriptionOpener.Match(sentence);
-                    if (!m.Success) continue;
-                    int n;
-                    if (!int.TryParse(m.Groups[1].Value, out n)) continue;
-                    var text = sentence.Trim();
-                    if (text.Length == 0) continue;
-                    List<string> list;
-                    if (!map.TryGetValue(n, out list)) { list = new List<string>(); map[n] = list; }
-                    AddDescription(list, text);
+                    if (m.Value.StartsWith("<w:tab", StringComparison.Ordinal)) sb.Append('\t');
+                    else if (m.Value.StartsWith("<w:br", StringComparison.Ordinal)) sb.Append(' ');
+                    else if (m.Value.StartsWith("<w:noBreakHyphen", StringComparison.Ordinal)) sb.Append('\u2011');
+                    else sb.Append(DocxStructure.XmlUnescape(m.Groups[1].Value));
                 }
             }
-            return map;
+            return sb.ToString().Trim();
         }
 
         /// <summary>
-        /// Add <paramref name="text"/> unless an existing description already
-        /// contains it, in which case keep the longer one. A patent states each
-        /// figure twice - briefly in the figure list, at length in the detailed
-        /// description - often differing only by a trailing full stop, so
-        /// containment of the normalised form is the test rather than equality.
+        /// Merge what another source says about each figure (a CAT tool's source
+        /// segments, from <see cref="FigureCaptions.Collect"/>) into the images
+        /// of <paramref name="set"/>, by the number in each image's label, and
+        /// into <see cref="DocxImageSet.FigureDescriptions"/>. The document's own
+        /// sentences come first. Returns how many images then have any.
         /// </summary>
-        private static void AddDescription(List<string> list, string text)
+        public static int AddDescriptions(DocxImageSet set, IDictionary<int, List<string>> extra)
         {
-            var key = NormaliseForCompare(text);
-            if (key.Length == 0) return;
-            for (int i = 0; i < list.Count; i++)
+            if (set == null) return 0;
+            if (extra != null && extra.Count > 0)
             {
-                var existing = NormaliseForCompare(list[i]);
-                if (existing.Contains(key))
+                set.FigureDescriptions = new Dictionary<int, List<string>>(FigureCaptions.Merge(set.FigureDescriptions, extra));
+                foreach (var img in set.Images)
                 {
-                    if (key.Length == existing.Length && text.Length > list[i].Length) list[i] = text;
-                    return;
+                    var num = LabelNumber(img.Label);
+                    List<string> said;
+                    if (!num.HasValue || !extra.TryGetValue(num.Value, out said) || said == null) continue;
+                    var list = img.Descriptions != null ? new List<string>(img.Descriptions) : new List<string>();
+                    foreach (var sentence in said) FigureCaptions.AddDescription(list, sentence);
+                    img.Descriptions = list;
                 }
-                if (key.Contains(existing)) { list[i] = text; return; }
             }
-            list.Add(text);
-        }
-
-        /// <summary>Whitespace collapsed, trailing punctuation dropped, casefolded.</summary>
-        private static string NormaliseForCompare(string s)
-        {
-            if (string.IsNullOrWhiteSpace(s)) return "";
-            var collapsed = Regex.Replace(s.Trim(), @"\s+", " ");
-            return collapsed.TrimEnd('.', ',', ';', ':', ' ').ToLowerInvariant();
+            int with = 0;
+            foreach (var img in set.Images) if (img.Descriptions != null && img.Descriptions.Count > 0) with++;
+            return with;
         }
 
         /// <summary>The digits in a label, or null when it has none.</summary>
