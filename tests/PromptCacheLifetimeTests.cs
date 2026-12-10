@@ -165,7 +165,7 @@ namespace Supervertaler.Core.Tests
                 new[] { LlmModels.ProviderMistral, "mistral-large-latest" },
                 new[] { LlmModels.ProviderOpenRouter, "openai/gpt-6-luna" },
                 new[] { LlmModels.ProviderOpenRouter, "google/gemini-3.8-flash" },
-                new[] { LlmModels.ProviderCustomOpenAi, "claude-sonnet-5-5" },
+                new[] { LlmModels.ProviderCustomOpenAi, "qwen3-32b" },
             };
             foreach (var p in others)
             {
@@ -190,7 +190,7 @@ namespace Supervertaler.Core.Tests
             var reply = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
                 + "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":10}}}";
             using (var server = new LocalServerTests.FakeJsonServer(_ => reply))
-            using (var client = new LlmClient(LlmModels.ProviderCustomOpenAi, "claude-sonnet-5-5", "", server.Url + "/v1"))
+            using (var client = new LlmClient(LlmModels.ProviderCustomOpenAi, "qwen3-32b", "", server.Url + "/v1"))
             {
                 client.SendPromptAsync("x", System, enablePromptCaching: true, longCache: true).GetAwaiter().GetResult();
                 Assert.True(!server.LastBody.Contains("cache_control") && !server.LastBody.Contains("ttl"), "single prompt");

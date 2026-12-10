@@ -309,9 +309,10 @@ namespace Supervertaler.Core.Tests
                 new[] { LlmModels.ProviderMistral, "mistral-large-latest" },
                 new[] { LlmModels.ProviderOpenRouter, "openai/gpt-6-luna" },
                 new[] { LlmModels.ProviderOpenRouter, "deepseek/deepseek-chat" },
-                // A custom endpoint serving a Claude model is still someone else's
-                // server: it might refuse a field it does not know.
-                new[] { LlmModels.ProviderCustomOpenAi, "claude-sonnet-5-5" },
+                // A custom endpoint serving anything but Claude: nothing would
+                // read a marker. (Claude on a custom gateway is marked:
+                // CustomGatewayCachingTests.)
+                new[] { LlmModels.ProviderCustomOpenAi, "qwen3-32b" },
             };
             foreach (var p in others)
             {
@@ -336,7 +337,7 @@ namespace Supervertaler.Core.Tests
             var chat = new List<ChatMessage> { new ChatMessage { Role = ChatRole.User, Content = "hello" } };
 
             using (var server = new LocalServerTests.FakeJsonServer(_ => OpenAiReply("hi")))
-            using (var client = new LlmClient(LlmModels.ProviderCustomOpenAi, "claude-sonnet-5-5", "", server.Url + "/v1"))
+            using (var client = new LlmClient(LlmModels.ProviderCustomOpenAi, "qwen3-32b", "", server.Url + "/v1"))
             {
                 client.SendChatAsync(chat, System, enablePromptCaching: true, stableSystemPromptLength: Stable.Length).GetAwaiter().GetResult();
                 Assert.Equal(0, Markers(server.LastBody), "custom endpoint, plain chat");

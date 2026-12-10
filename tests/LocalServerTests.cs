@@ -161,6 +161,8 @@ namespace Supervertaler.Core.Tests
         {
             private readonly TcpListener _listener;
             private readonly Func<string, string> _reply;
+            private readonly Func<string, int> _status;
+            private int _requests;
             private string _lastBody;
 
             public string Url { get; }
@@ -170,9 +172,17 @@ namespace Supervertaler.Core.Tests
                 get { lock (this) return _lastBody; }
             }
 
-            public FakeJsonServer(Func<string, string> reply)
+            /// <summary>How many requests it has been sent.</summary>
+            public int Requests
+            {
+                get { lock (this) return _requests; }
+            }
+
+            /// <param name="status">The HTTP status for a request body; null: always 200.</param>
+            public FakeJsonServer(Func<string, string> reply, Func<string, int> status = null)
             {
                 _reply = reply;
+                _status = status;
                 _listener = new TcpListener(IPAddress.Loopback, 0);
                 _listener.Start();
                 Url = "http://127.0.0.1:" + ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -210,10 +220,11 @@ namespace Supervertaler.Core.Tests
                                 read += n;
                             }
                             var text = Encoding.UTF8.GetString(body);
-                            lock (this) _lastBody = text;
+                            lock (this) { _lastBody = text; _requests++; }
 
                             var json = Encoding.UTF8.GetBytes(_reply(text));
-                            Write(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                            var code = _status?.Invoke(text) ?? 200;
+                            Write(stream, "HTTP/1.1 " + code + (code == 200 ? " OK" : " Error") + "\r\nContent-Type: application/json\r\nContent-Length: " +
                                 json.Length + "\r\nConnection: close\r\n\r\n");
                             stream.Write(json, 0, json.Length);
                         }

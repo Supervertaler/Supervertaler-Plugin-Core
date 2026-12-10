@@ -236,8 +236,8 @@ namespace Supervertaler.Core
             bool enablePromptCaching = false,
             bool longCache = false)
         {
-            // longCache: with enablePromptCaching, Claude (direct or through
-            // OpenRouter) keeps the cached system prompt for an hour after its last
+            // longCache: with enablePromptCaching, Claude (direct, through
+            // OpenRouter, or through a custom gateway) keeps the cached system prompt for an hour after its last
             // use instead of five minutes. Writing it costs 2x the input rate
             // instead of 1.25x; reading it costs the same. For a request repeated
             // with pauses longer than five minutes - Translate active segment, one
@@ -252,7 +252,8 @@ namespace Supervertaler.Core
             // the segment's own material (its termbase hits, TM match, the
             // segment) goes in the user prompt. One changed byte in the system
             // prompt makes every call a write that nothing reads.
-            // For Anthropic and OpenRouter→Anthropic routes this adds an explicit
+            // For Anthropic, OpenRouter→Anthropic and a Claude model on a custom
+            // gateway (SendsClaudeCacheMarkers) this adds an explicit
             // cache_control marker (CacheControl) on the system prompt block, costing
             // 1.25× on the first call (cache write) and saving 90% on subsequent
             // calls (cache reads), so it pays from the second call. For other
@@ -339,13 +340,14 @@ namespace Supervertaler.Core
         /// <param name="enablePromptCaching">
         /// The caller asserts that this conversation will be sent again within
         /// minutes, longer by one turn: an ongoing chat, not a one-off request.
-        /// For Claude, direct or through OpenRouter, it adds cache breakpoints
+        /// For Claude, direct, through OpenRouter or through a custom gateway
+        /// (<see cref="SendsClaudeCacheMarkers"/>), it adds cache breakpoints
         /// on the system prompt's stable part and on the last message, so the
         /// next turn reads everything before its own new message from the cache
         /// instead of paying for it in full (see <see cref="ClaudeSystemJson"/>).
         /// No other provider is sent a marker: OpenAI, DeepSeek and Gemini cache
         /// a repeated beginning by themselves, and Ollama, local servers and
-        /// custom endpoints get exactly the request they got before.
+        /// other custom endpoints get exactly the request they got before.
         /// </param>
         /// <param name="stableSystemPromptLength">
         /// How many leading characters of <paramref name="systemPrompt"/> stay
@@ -667,18 +669,53 @@ namespace Supervertaler.Core
         }
 
         /// <summary>
-        /// Returns true when the active provider is OpenRouter and the selected
-        /// model is routed through to Anthropic. OpenRouter Anthropic model IDs
-        /// follow the form "anthropic/claude-...". Used to decide whether to
-        /// inject Anthropic-specific cache_control markers into the OpenAI-shaped
-        /// request body OpenRouter expects.
+        /// Whether an OpenAI-shaped request to this client's model carries
+        /// Anthropic cache_control markers on its content parts. True for a
+        /// Claude model through OpenRouter ("anthropic/claude-..."), and for a
+        /// custom OpenAI-compatible provider whose model id names Claude: a
+        /// gateway such as Cortecs ("claude-sonnet-5:latest") or LiteLLM passes
+        /// the markers on to Anthropic or Bedrock, as OpenRouter does. A custom
+        /// gateway that refuses them is asked again without them, once, and not
+        /// again for the life of this client (<see cref="IsCacheMarkerRefusal"/>).
         /// </summary>
-        private bool IsOpenRouterAnthropicModel()
+        private bool SendsClaudeCacheMarkers()
         {
-            return _provider == LlmModels.ProviderOpenRouter
-                && !string.IsNullOrEmpty(_model)
-                && _model.StartsWith("anthropic/", StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(_model)) return false;
+            if (_provider == LlmModels.ProviderOpenRouter)
+                return _model.StartsWith("anthropic/", StringComparison.OrdinalIgnoreCase);
+            if (_provider == LlmModels.ProviderCustomOpenAi)
+                return !_customCacheMarkersRefused
+                    && _model.IndexOf("claude", StringComparison.OrdinalIgnoreCase) >= 0;
+            return false;
         }
+
+        // Set when a custom gateway refused a request with cache markers and
+        // then took it without them: every later request of this client goes
+        // plain, so a batch run against such a gateway pays the refusal once,
+        // not per batch. Not set when the plain request failed too: then the
+        // markers were not the problem. Only ever set, never cleared; a race
+        // between parallel requests costs one extra refused request.
+        private volatile bool _customCacheMarkersRefused;
+
+        /// <summary>
+        /// Whether a failed OpenAI-shaped request should be sent again without
+        /// cache markers: it carried them, it went to a custom gateway, and the
+        /// gateway called the request itself malformed (400 or 422). Not
+        /// OpenRouter, which documents the markers, and not a refusal of the key,
+        /// the model or the rate (401, 403, 404, 429), which the markers did not
+        /// cause and a second request would not cure.
+        /// </summary>
+        private bool IsCacheMarkerRefusal(int status, string requestJson) =>
+            _provider == LlmModels.ProviderCustomOpenAi
+            && (status == 400 || status == 422)
+            && CarriesCacheMarker(requestJson);
+
+        /// <summary>
+        /// Whether a request body has a cache_control member. Text the user
+        /// wrote cannot fake one: inside a JSON string its quotes are escaped.
+        /// </summary>
+        internal static bool CarriesCacheMarker(string requestJson) =>
+            requestJson != null && requestJson.Contains("\"cache_control\"");
 
         /// <summary>
         /// Resolves the base URL for OpenAI-compatible providers.
@@ -715,7 +752,8 @@ namespace Supervertaler.Core
         /// <summary>
         /// The body of an OpenAI-shaped single-prompt request. Internal so the
         /// tests can read what would be sent. A cache breakpoint only for a Claude
-        /// model through OpenRouter; every other provider gets the plain body.
+        /// model through OpenRouter or a custom gateway (<see cref="SendsClaudeCacheMarkers"/>);
+        /// every other provider gets the plain body.
         /// </summary>
         internal string BuildOpenAiPromptBody(string prompt, string systemPrompt, int tokens,
             bool enablePromptCaching, bool longCache = false)
@@ -725,7 +763,7 @@ namespace Supervertaler.Core
             // DeepSeek (auto-cache) and Grok/Mistral (no cache), the marker is
             // unnecessary or unsupported – stick with the simple string form.
             bool addAnthropicCacheMarker = enablePromptCaching
-                && IsOpenRouterAnthropicModel()
+                && SendsClaudeCacheMarkers()
                 && !string.IsNullOrEmpty(systemPrompt);
 
             // Build request JSON manually for precise control
@@ -771,12 +809,12 @@ namespace Supervertaler.Core
         /// <summary>
         /// Whether a request with these caching arguments asks this client's
         /// model for the one-hour cache: Claude direct, or a Claude model through
-        /// OpenRouter. Used to price writes when a response does not say which
+        /// OpenRouter or a custom gateway. Used to price writes when a response does not say which
         /// lifetime they had.
         /// </summary>
         private bool AsksForLongCache(bool enablePromptCaching, bool longCache) =>
             enablePromptCaching && longCache
-            && (_provider == LlmModels.ProviderClaude || IsOpenRouterAnthropicModel());
+            && (_provider == LlmModels.ProviderClaude || SendsClaudeCacheMarkers());
 
         private async Task<string> CallOpenAiAsync(
             string prompt, string systemPrompt, int? maxTokens,
@@ -800,7 +838,40 @@ namespace Supervertaler.Core
             if (local) timeoutMs = GetLocalServerTimeout();
 
             var json = BuildOpenAiPromptBody(prompt, systemPrompt, tokens, enablePromptCaching, longCache);
+            var reply = await PostOpenAiAsync(url, json, timeoutMs, local, ct);
+            if (IsCacheMarkerRefusal(reply.Status, json))
+            {
+                enablePromptCaching = false;
+                reply = await PostOpenAiAsync(url,
+                    BuildOpenAiPromptBody(prompt, systemPrompt, tokens, false, longCache), timeoutMs, local, ct);
+                if (reply.Ok) _customCacheMarkersRefused = true;
+            }
 
+            if (!reply.Ok)
+                throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), reply.Status, reply.Body, _model));
+
+            var body = reply.Body;
+            LastUsage = ExtractOpenAiUsage(body, AsksForLongCache(enablePromptCaching, longCache));
+            LastFinishReason = ExtractJsonString(body, "finish_reason");
+            if (local)
+                EnsureWholePromptRead(OpenAiProviderLabel(), TokenEstimator.EstimateInputTokens(prompt, systemPrompt), LastUsage);
+            return ExtractOpenAiContent(body);
+        }
+
+        private struct OpenAiReply
+        {
+            public int Status;
+            public string Body;
+            public bool Ok => Status >= 200 && Status < 300;
+        }
+
+        /// <summary>
+        /// Posts one OpenAI-shaped, unstreamed request and reads the whole reply,
+        /// whatever its status. A timeout becomes <see cref="TimedOut"/>; the
+        /// caller decides what a failed status means.
+        /// </summary>
+        private async Task<OpenAiReply> PostOpenAiAsync(string url, string json, int timeoutMs, bool local, CancellationToken ct)
+        {
             using (var request = new HttpRequestMessage(HttpMethod.Post, url))
             {
                 request.Content = new StringContent(json, Encoding.UTF8, "application/json");
@@ -810,26 +881,19 @@ namespace Supervertaler.Core
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
                     cts.CancelAfter(timeoutMs);
-                    HttpResponseMessage response;
-                    string body;
                     try
                     {
-                        response = await Http.SendAsync(request, cts.Token);
-                        body = await response.Content.ReadAsStringAsync();
+                        using (var response = await Http.SendAsync(request, cts.Token))
+                            return new OpenAiReply
+                            {
+                                Status = (int)response.StatusCode,
+                                Body = await response.Content.ReadAsStringAsync()
+                            };
                     }
                     catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
                     {
                         throw TimedOut(OpenAiProviderLabel(), timeoutMs, local, ex);
                     }
-
-                    if (!response.IsSuccessStatusCode)
-                        throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), (int)response.StatusCode, body, _model));
-
-                    LastUsage = ExtractOpenAiUsage(body, AsksForLongCache(enablePromptCaching, longCache));
-                    LastFinishReason = ExtractJsonString(body, "finish_reason");
-                    if (local)
-                        EnsureWholePromptRead(OpenAiProviderLabel(), TokenEstimator.EstimateInputTokens(prompt, systemPrompt), LastUsage);
-                    return ExtractOpenAiContent(body);
                 }
             }
         }
@@ -1197,14 +1261,14 @@ namespace Supervertaler.Core
         /// <summary>
         /// The body of an OpenAI-shaped chat request. Internal so the tests can
         /// read what would be sent. Cache breakpoints only for a Claude model
-        /// through OpenRouter (<see cref="IsOpenRouterAnthropicModel"/>), which
-        /// passes them on to Anthropic; every other provider gets the body it
-        /// always got.
+        /// through OpenRouter or a custom gateway (<see cref="SendsClaudeCacheMarkers"/>),
+        /// which passes them on to Anthropic; every other provider gets the body
+        /// it always got.
         /// </summary>
         internal string BuildOpenAiChatBody(List<ChatMessage> messages, string systemPrompt, int tokens,
             bool enablePromptCaching, int? stableSystemPromptLength, bool longCache = false)
         {
-            var marker = enablePromptCaching && IsOpenRouterAnthropicModel();
+            var marker = enablePromptCaching && SendsClaudeCacheMarkers();
 
             var sb = new StringBuilder();
             sb.Append("{\"model\":").Append(JsonString(_model));
@@ -1286,42 +1350,29 @@ namespace Supervertaler.Core
             if (local) timeoutMs = GetLocalServerTimeout();
 
             var json = BuildOpenAiChatBody(messages, systemPrompt, tokens, enablePromptCaching, stableSystemPromptLength, longCache);
-
-            using (var request = new HttpRequestMessage(HttpMethod.Post, url))
+            var reply = await PostOpenAiAsync(url, json, timeoutMs, local, ct);
+            if (IsCacheMarkerRefusal(reply.Status, json))
             {
-                request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
-                AddOpenRouterHeaders(request);
-
-                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
-                {
-                    cts.CancelAfter(timeoutMs);
-                    HttpResponseMessage response;
-                    string body;
-                    try
-                    {
-                        response = await Http.SendAsync(request, cts.Token);
-                        body = await response.Content.ReadAsStringAsync();
-                    }
-                    catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
-                    {
-                        throw TimedOut(OpenAiProviderLabel(), timeoutMs, local, ex);
-                    }
-
-                    if (!response.IsSuccessStatusCode)
-                        throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), (int)response.StatusCode, body, _model));
-
-                    // Recorded as the single-prompt path records it. Until 205 the
-                    // chat left both unset, so the Reports tab priced a chat turn
-                    // from a character estimate and never saw a cache read.
-                    LastUsage = ExtractOpenAiUsage(body, AsksForLongCache(enablePromptCaching, longCache));
-                    LastFinishReason = ExtractJsonString(body, "finish_reason");
-                    if (local)
-                        EnsureWholePromptRead(OpenAiProviderLabel(),
-                            TokenEstimator.EstimateInputTokens(messages, systemPrompt), LastUsage);
-                    return ExtractOpenAiContent(body);
-                }
+                enablePromptCaching = false;
+                reply = await PostOpenAiAsync(url,
+                    BuildOpenAiChatBody(messages, systemPrompt, tokens, false, stableSystemPromptLength, longCache),
+                    timeoutMs, local, ct);
+                if (reply.Ok) _customCacheMarkersRefused = true;
             }
+
+            if (!reply.Ok)
+                throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), reply.Status, reply.Body, _model));
+
+            // Recorded as the single-prompt path records it. Until 205 the
+            // chat left both unset, so the Reports tab priced a chat turn
+            // from a character estimate and never saw a cache read.
+            var body = reply.Body;
+            LastUsage = ExtractOpenAiUsage(body, AsksForLongCache(enablePromptCaching, longCache));
+            LastFinishReason = ExtractJsonString(body, "finish_reason");
+            if (local)
+                EnsureWholePromptRead(OpenAiProviderLabel(),
+                    TokenEstimator.EstimateInputTokens(messages, systemPrompt), LastUsage);
+            return ExtractOpenAiContent(body);
         }
 
         /// <summary>
@@ -1638,7 +1689,7 @@ namespace Supervertaler.Core
                 @"""prompt_tokens_details""\s*:\s*\{[^}]*""cached_tokens""\s*:\s*(\d+)",
                 RegexOptions.Singleline);
             var openAiWriteMatch = Regex.Match(json,
-                @"""prompt_tokens_details""\s*:\s*\{[^}]*""cache_write_tokens""\s*:\s*(\d+)",
+                @"""prompt_tokens_details""\s*:\s*\{[^}]*""(?:cache_write_tokens|cache_creation_tokens)""\s*:\s*(\d+)",
                 RegexOptions.Singleline);
             if (openAiCachedMatch.Success || openAiWriteMatch.Success)
             {
@@ -2801,7 +2852,7 @@ namespace Supervertaler.Core
         internal List<OpenAiTurn> OpenAiToolConversation(List<ChatMessage> messages, string systemPrompt,
             bool enablePromptCaching, int? stableSystemPromptLength, bool longCache = false)
         {
-            var marker = enablePromptCaching && IsOpenRouterAnthropicModel();
+            var marker = enablePromptCaching && SendsClaudeCacheMarkers();
             var conversation = new List<OpenAiTurn>();
 
             // System prompt
@@ -2872,6 +2923,7 @@ namespace Supervertaler.Core
             if (tokens > 8192) timeoutMs = Math.Max(timeoutMs, 600_000);
             if (_provider == LlmModels.ProviderCustomOpenAi) timeoutMs = GetLocalServerTimeout();
             const int maxToolRounds = 5;
+            var retriedWithoutMarkers = false;
 
             // Build mutable conversation
             var conversation = OpenAiToolConversation(messages, systemPrompt, enablePromptCaching, stableSystemPromptLength, longCache);
@@ -2937,22 +2989,40 @@ namespace Supervertaler.Core
                 sb.Append("}");
 
                 string body;
+                var requestJson = sb.ToString();
                 using (var request = new HttpRequestMessage(HttpMethod.Post, url))
                 {
-                    request.Content = new StringContent(sb.ToString(), Encoding.UTF8, "application/json");
+                    request.Content = new StringContent(requestJson, Encoding.UTF8, "application/json");
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
                     AddOpenRouterHeaders(request);
 
                     using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
                         cts.CancelAfter(Math.Max(timeoutMs, 120_000));
-                        var response = await Http.SendAsync(request, cts.Token);
-                        body = await response.Content.ReadAsStringAsync();
+                        using (var response = await Http.SendAsync(request, cts.Token))
+                        {
+                            body = await response.Content.ReadAsStringAsync();
 
-                        if (!response.IsSuccessStatusCode)
-                            throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), (int)response.StatusCode, body, _model));
+                            if (!response.IsSuccessStatusCode)
+                            {
+                                // Only the opening turns carry markers, so a gateway
+                                // that refuses them does so in the first round: build
+                                // those turns again without them and ask once more.
+                                if (round == 0 && IsCacheMarkerRefusal((int)response.StatusCode, requestJson))
+                                {
+                                    retriedWithoutMarkers = true;
+                                    enablePromptCaching = false;
+                                    conversation = OpenAiToolConversation(messages, systemPrompt, false,
+                                        stableSystemPromptLength, longCache);
+                                    round--;
+                                    continue;
+                                }
+                                throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), (int)response.StatusCode, body, _model));
+                            }
+                        }
                     }
                 }
+                if (retriedWithoutMarkers) _customCacheMarkersRefused = true;
 
                 // Summed round by round, so a failure later in the loop is still
                 // logged with what the rounds before it were billed. LastUsage was
@@ -3684,7 +3754,8 @@ namespace Supervertaler.Core
         /// <summary>
         /// The one place the cache_control member is written, as it goes into a
         /// content block or tool definition: five minutes, Anthropic's default,
-        /// or an hour. Only ever sent to Claude, direct or through OpenRouter.
+        /// or an hour. Only ever sent to Claude: direct, through OpenRouter, or
+        /// through a custom gateway (<see cref="SendsClaudeCacheMarkers"/>).
         /// </summary>
         internal static string CacheControl(bool longCache) =>
             longCache
