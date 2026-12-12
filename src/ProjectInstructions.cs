@@ -234,6 +234,7 @@ namespace Supervertaler.Core
                 }
 
                 if (string.IsNullOrWhiteSpace(text) || IsSkeletonOnly(text)) return null;
+                text = WithoutSkeletonNote(text);
 
                 var part = new Part { FileName = name, Path = path, FullChars = fullChars };
                 if (fullChars > maxChars)
@@ -288,6 +289,22 @@ namespace Supervertaler.Core
                 if (!skeleton.Contains(line)) return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// <paramref name="text"/> without the note <see cref="Skeleton"/> starts a
+        /// file with, when it is still there word for word: it tells the person
+        /// what to write, not the model what to do.
+        /// </summary>
+        internal static string WithoutSkeletonNote(string text)
+        {
+            var skeleton = Skeleton("x").Replace("\r\n", "\n");
+            var start = skeleton.IndexOf("<!--", StringComparison.Ordinal);
+            var note = skeleton.Substring(start).TrimEnd('\n');
+            var lf = text.Replace("\r\n", "\n");
+            var at = lf.IndexOf(note, StringComparison.Ordinal);
+            if (at < 0) return text;
+            return lf.Remove(at, note.Length);
         }
 
         /// <summary>
@@ -346,6 +363,16 @@ namespace Supervertaler.Core
             }
             return sb.ToString().TrimEnd();
         }
+
+        /// <summary>
+        /// The heading a block made by <see cref="MemoryBankReader.FormatForPrompt(KbContext, Loaded)"/>
+        /// starts with: <c># PROJECT INSTRUCTIONS</c> when it holds only the
+        /// instructions, else <c># SUPERMEMORY</c>. For a prompt's rules that name
+        /// the section, so they name one that is there.
+        /// </summary>
+        public static string HeadingOf(string block) =>
+            (block ?? "").TrimStart().StartsWith("# PROJECT INSTRUCTIONS", StringComparison.Ordinal)
+                ? "# PROJECT INSTRUCTIONS" : "# SUPERMEMORY";
 
         /// <summary>
         /// One line for a log or a status line: what was sent, what was cut, what

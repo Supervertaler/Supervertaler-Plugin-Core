@@ -56,6 +56,11 @@ namespace Supervertaler.Core.Tests
 
                 f.Write(ProjectInstructions.FileName, ProjectInstructions.Skeleton("PROJ-001"));
                 Assert.True(!ProjectInstructions.Load(f.Project, "nl-BE").HasContent, "nor is the file as Create made it");
+
+                f.Write(ProjectInstructions.FileName, ProjectInstructions.Skeleton("PROJ-001") + "\r\nAudience: patients.\r\n");
+                var written = ProjectInstructions.Load(f.Project, "nl-BE");
+                Assert.True(written.HasContent && written.Parts[0].Text.Contains("Audience: patients."), "written in, it is sent");
+                Assert.True(!written.Parts[0].Text.Contains("<!--"), "without the note Create put there for the person");
             }
         }
 
