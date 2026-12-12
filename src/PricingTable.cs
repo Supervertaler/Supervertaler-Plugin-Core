@@ -169,6 +169,12 @@ namespace Supervertaler.Core
             // 3. Minimal safety net — only reached if both files fail to load.
             return new Dictionary<string, (decimal, decimal)>(StringComparer.OrdinalIgnoreCase)
             {
+                // GPT-6.3 Astra, 6.2 Astra, 6.2 Sol and 6.1 Terra as OpenAI's
+                // model pages gave them on 2026-12-12 (prompts up to 272,000 tokens).
+                { "gpt-6.3-astra", (8.00m, 40.00m) },
+                { "gpt-6.2-astra", (8.00m, 40.00m) },
+                { "gpt-6.2-sol", (2.00m, 10.00m) },
+                { "gpt-6.1-terra", (1.00m, 5.00m) },
                 { "gpt-6-astra", (10.00m, 50.00m) },
                 { "gpt-6.1-sol", (2.00m, 10.00m) },
                 { "gpt-6-luna", (0.10m, 0.50m) },
@@ -192,13 +198,17 @@ namespace Supervertaler.Core
                 { "claude-haiku-5-5", (0.10m, 0.50m) },
                 { "claude-haiku-4-5-20251001", (1.00m, 5.00m) },
                 { "gemini-3.1-flash-lite", (0.25m, 1.50m) },
-                { "gemini-3.8-flash", (0.75m, 3.75m) },
+                // 3.8 Flash at its price from 1 Jan 2027, $0.75/$3.75 until then
+                // (Google's model page, checked 2026-12-12): for the rest of
+                // December its costs show at twice the bill, an estimate that errs
+                // high, as Argon's did in November.
+                { "gemini-3.8-flash", (1.50m, 7.50m) },
                 { "gemini-3.5-flash-lite", (0.30m, 2.50m) },
                 { "gemini-3.1-pro-preview", (2.00m, 12.00m) },
-                // Argon's price from 1 Dec 2026 (Google's pricing page, checked
-                // 2026-10-29). Until 30 Nov it is $2/$10, so for those weeks its
-                // costs are shown at twice the bill: an estimate that errs high.
+                // Argon's price from 1 Dec 2026, and Carbon's, which Argon routes
+                // to from 15 Dec (Google's model pages, checked 2026-12-12).
                 { "gemini-4-argon", (4.00m, 20.00m) },
+                { "gemini-4-carbon", (4.00m, 20.00m) },
             };
         }
 

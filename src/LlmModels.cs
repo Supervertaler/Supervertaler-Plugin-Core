@@ -67,7 +67,7 @@ namespace Supervertaler.Core
         // The OpenAI model a new installation starts on. Named, not taken from the
         // list's position: the list below is ordered by price, most capable
         // first, so its first entry is not the one to recommend.
-        public const string DefaultOpenAiModelId = "gpt-6.1-sol";
+        public const string DefaultOpenAiModelId = "gpt-6.2-sol";
 
         // The Claude model a new installation starts on. Named for the same
         // reason: since 18 Nov 2026 the Claude list runs cheapest first, so that
@@ -75,31 +75,38 @@ namespace Supervertaler.Core
         // and its first entry is not the one to translate with.
         public const string DefaultClaudeModelId = "claude-sonnet-5-5";
 
-        // OpenAI's three current tiers, most capable to cheapest - the three it
-        // offers as its own main choices (developers.openai.com/api/docs/models,
-        // checked 2026-10-07; Michael chose them the same day). All 1.05M context,
+        // OpenAI's tiers, most capable to cheapest: the flagship, the balanced
+        // model and the budget one OpenAI names as its starting points
+        // (developers.openai.com/api/docs/models, checked 2026-12-12: "use GPT-6.3
+        // Astra ... Choose GPT-6.2 Sol to balance intelligence and cost, or GPT-6
+        // Luna for cost-sensitive, high-volume workloads"). The same three-tier
+        // choice Michael made on 2026-10-07; GPT-6.1 Terra ($1/$5), OpenAI's
+        // fourth flagship card, is priced but not listed. All 1.05M context,
         // 128k max output, reasoning models that are sent no temperature.
         // Superseded models leave this list but not the price list: anyone with
-        // GPT-5.6 Sol, Terra or Luna, or GPT-5.4 Mini, saved keeps it - it shows in
-        // the custom model ID field and still works - and is still costed.
+        // GPT-6 Astra, GPT-6.1 Sol or a GPT-5.6 saved keeps it - it shows in the
+        // custom model ID field and still works - and is still costed. A model
+        // OpenAI has shut down is moved on instead (RetiredModels).
         //
         // They differ in how the tool-using chat can reach them on
-        // /v1/chat/completions (see LlmClient): Astra takes tools as they are,
-        // Luna only with reasoning_effort "none", 6.1 Sol not at all.
+        // /v1/chat/completions (see LlmClient): 6.3 Astra and 6.2 Sol take tools
+        // as they are (their model pages list function calling on Chat
+        // Completions with no condition, and refuse reasoning effort "none"),
+        // Luna only with reasoning_effort "none".
         public static readonly LlmModelInfo[] OpenAiModels =
         {
             new LlmModelInfo
             {
-                Id = "gpt-6-astra", DisplayName = "GPT-6 Astra",
-                Description = "Premium – OpenAI's most capable model ($10/$50), 1M context. For the hardest work when cost is secondary",
+                Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra",
+                Description = "Premium – OpenAI's most capable model ($8/$40; more on prompts over 272,000 tokens), 1M context. For the hardest work when cost is secondary",
                 Provider = LlmProvider.OpenAi,
                 SupportsTemperature = false,
                 IsReasoningModel = true
             },
             new LlmModelInfo
             {
-                Id = "gpt-6.1-sol", DisplayName = "GPT-6.1 Sol",
-                Description = "Recommended – close to Astra's quality at a fifth of its price ($2/$10), 1M context",
+                Id = "gpt-6.2-sol", DisplayName = "GPT-6.2 Sol",
+                Description = "Recommended – OpenAI's balance of quality and cost ($2/$10), 1M context",
                 Provider = LlmProvider.OpenAi,
                 SupportsTemperature = false,
                 IsReasoningModel = true
@@ -161,13 +168,16 @@ namespace Supervertaler.Core
         // hits the rate limits; it lives under Ollama, where open weights belong.
         // Gemini 4 Argon, stable since 2026-10-13, took 3.1 Pro (Preview)'s place as
         // the top pick on 2026-10-29 (Michael); 3.1 Pro stays priced, so anyone with
-        // it saved keeps it.
+        // it saved keeps it. Google deprecated Argon in turn: from 2026-12-15 its
+        // requests route to Gemini 4 Carbon at Carbon's rates, the same $4/$20
+        // (aistudio.google.com/docs/deprecations, checked 2026-12-12), so Carbon
+        // takes its place and a saved Argon moves to it (RetiredModels).
         public static readonly LlmModelInfo[] GeminiModels =
         {
             new LlmModelInfo
             {
                 Id = "gemini-3.8-flash", DisplayName = "Gemini 3.8 Flash",
-                Description = "Recommended – newest Flash, strong quality at $0.75/$3.75 per 1M tokens (until end 2026), 1M context",
+                Description = "Recommended – strong quality at $0.75/$3.75 per 1M tokens until 31 Dec 2026, $1.50/$7.50 from 1 Jan 2027, 1M context",
                 Provider = LlmProvider.Gemini,
                 GeminiThinkingLevel = "low"
             },
@@ -180,12 +190,12 @@ namespace Supervertaler.Core
             },
             new LlmModelInfo
             {
-                Id = "gemini-4-argon", DisplayName = "Gemini 4 Argon",
-                Description = "Top quality – Google's most capable, $4/$20 per 1M tokens ($2/$10 until 30 Nov 2026), 1M context",
+                Id = "gemini-4-carbon", DisplayName = "Gemini 4 Carbon",
+                Description = "Top quality – Google's strongest reasoning model, $4/$20 per 1M tokens, 1M context",
                 Provider = LlmProvider.Gemini,
-                // Its lowest level: "minimal" is a 400 on Argon (checked 29 Oct 2026).
-                // On two test translations it reported no thinking tokens at "low" or
-                // at its default, "medium", so this is a cap rather than a measured saving.
+                // Its lowest level, as on Argon before it: Carbon takes low, medium
+                // (its default) and high, and "minimal" is not accepted on any
+                // Gemini 4 model (model page and thinking guide, checked 2026-12-12).
                 GeminiThinkingLevel = "low"
             }
         };
@@ -216,7 +226,11 @@ namespace Supervertaler.Core
             },
             new LlmModelInfo
             {
-                Id = "deepseek-v4-flash", DisplayName = "DeepSeek V4 Flash",
+                // DeepSeek's own name for its Flash model, served by V4.1-Flash;
+                // "deepseek-v4-flash" is a legacy name for a retired model
+                // (api-docs.deepseek.com/quick_start/pricing, checked 2026-12-12).
+                // Both think by default, as V4 Flash did, so nothing else changes.
+                Id = "deepseek-flash", DisplayName = "DeepSeek Flash (V4.1)",
                 Description = "Fast and cost-effective – great for high-volume translation",
                 Provider = LlmProvider.DeepSeek
             }
@@ -262,7 +276,10 @@ namespace Supervertaler.Core
 
         // The direct short lists' current models under one key, then open-weight
         // models offered here only. IDs checked against openrouter.ai/api/v1/models
-        // on 2026-10-02, the GPT-6 ones on 2026-10-07, Gemini 4 Argon on 2026-10-29.
+        // on 2026-10-02, the GPT-6 ones on 2026-10-07, Gemini 4 Argon on 2026-10-29,
+        // and every one again on 2026-12-12, when GPT-6.3 Astra, GPT-6.2 Sol,
+        // Gemini 4 Carbon and DeepSeek V4.1 Flash came in and Qwen 3.8 27B (Free)
+        // left: OpenRouter no longer lists its free route.
         // Superseded entries (Claude Sonnet 5 and Opus 5, GPT-5.5, GPT-5.6, GPT-5.4
         // Mini, Gemini 3 Flash, Gemini 3.1 Pro)
         // left the list but not the price list, so anyone with one saved keeps it. Qwen 3.6 Plus (Free) left because OpenRouter withdrew it:
@@ -291,7 +308,7 @@ namespace Supervertaler.Core
             // so they need the same flags: no custom temperature, long timeout.
             new LlmModelInfo
             {
-                Id = "openai/gpt-6-astra", DisplayName = "GPT-6 Astra",
+                Id = "openai/gpt-6.3-astra", DisplayName = "GPT-6.3 Astra",
                 Description = "OpenAI's most capable model, 1M context. For the hardest work when cost is secondary",
                 Provider = LlmProvider.OpenRouter,
                 SupportsTemperature = false,
@@ -299,8 +316,8 @@ namespace Supervertaler.Core
             },
             new LlmModelInfo
             {
-                Id = "openai/gpt-6.1-sol", DisplayName = "GPT-6.1 Sol",
-                Description = "Close to Astra's quality at a fifth of its price, 1M context",
+                Id = "openai/gpt-6.2-sol", DisplayName = "GPT-6.2 Sol",
+                Description = "OpenAI's balance of quality and cost, 1M context",
                 Provider = LlmProvider.OpenRouter,
                 SupportsTemperature = false,
                 IsReasoningModel = true
@@ -321,8 +338,8 @@ namespace Supervertaler.Core
             },
             new LlmModelInfo
             {
-                Id = "google/gemini-4-argon", DisplayName = "Gemini 4 Argon",
-                Description = "Google's most capable model, 1M context",
+                Id = "google/gemini-4-carbon", DisplayName = "Gemini 4 Carbon",
+                Description = "Google's strongest reasoning model, 1M context",
                 Provider = LlmProvider.OpenRouter
             },
             new LlmModelInfo
@@ -345,23 +362,66 @@ namespace Supervertaler.Core
             },
             new LlmModelInfo
             {
-                Id = "qwen/qwen3.8-27b:free", DisplayName = "Qwen 3.8 27B (Free)",
-                Description = "Free and rate-limited – providers of free models may keep what you send, so not for confidential work",
-                Provider = LlmProvider.OpenRouter
-            },
-            new LlmModelInfo
-            {
                 Id = "deepseek/deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro",
                 Description = "DeepSeek flagship – strong multilingual, competitive pricing",
                 Provider = LlmProvider.OpenRouter
             },
             new LlmModelInfo
             {
-                Id = "deepseek/deepseek-v4-flash", DisplayName = "DeepSeek V4 Flash",
+                Id = "deepseek/deepseek-v4.1-flash-1017", DisplayName = "DeepSeek V4.1 Flash",
                 Description = "DeepSeek fast – great for high-volume translation",
                 Provider = LlmProvider.OpenRouter
             }
         };
+
+        /// <summary>
+        /// Model ids the provider has shut down or is about to, and what each
+        /// moves to: the provider's own named replacement wherever it names one.
+        /// Superseded models that still answer are NOT here - they stay priced and
+        /// keep working (see the lists above). Only an id that fails, or that the
+        /// provider now quietly routes elsewhere, is moved on, so that a saved
+        /// setting never turns into an error. Each entry names its source page.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> RetiredModels =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                // Google, aistudio.google.com/docs/deprecations, checked 2026-12-12:
+                // both shut down on 2026-12-01 and route to these; Argon routes to
+                // Carbon from 2026-12-15, at the same rates.
+                ["gemini-2.5-pro"] = "gemini-3.8-flash",
+                ["gemini-2.5-flash"] = "gemini-3.5-flash-lite",
+                ["gemini-4-argon"] = "gemini-4-carbon",
+                // OpenRouter lists neither 2.5 model any more (api/v1/models,
+                // 2026-12-12); Argon follows Google.
+                ["google/gemini-2.5-pro"] = "google/gemini-3.8-flash",
+                ["google/gemini-2.5-flash"] = "google/gemini-3.5-flash-lite",
+                ["google/gemini-4-argon"] = "google/gemini-4-carbon",
+                // OpenAI, developers.openai.com/api/docs/deprecations, checked
+                // 2026-12-12: shut down on 2026-12-11, with these as replacements.
+                ["gpt-5"] = "gpt-6.2-sol",
+                ["gpt-5-mini"] = "gpt-6.1-terra",
+                // DeepSeek, quick_start/pricing, checked 2026-12-12: "deepseek-v4-flash"
+                // is a legacy name for a retired model, still accepted for now.
+                ["deepseek-v4-flash"] = "deepseek-flash",
+                // OpenRouter withdrew the free route (api/v1/models, 2026-12-12);
+                // the same model is still there, paid ($0.06/$1.96).
+                ["qwen/qwen3.8-27b:free"] = "qwen/qwen3.8-27b",
+            };
+
+        /// <summary>
+        /// The id to send for a saved or requested model: its replacement when the
+        /// provider has retired it (<see cref="RetiredModels"/>), otherwise the id
+        /// as given. Never for Ollama or a custom endpoint: there the id names
+        /// whatever the user's own server calls a model (an Azure deployment may
+        /// well be called "gpt-5"), not the vendor's retired one. Null and empty
+        /// pass through. Stateless.
+        /// </summary>
+        public static string CurrentModelId(string providerKey, string modelId)
+        {
+            if (string.IsNullOrEmpty(modelId)) return modelId;
+            if (providerKey == ProviderOllama || providerKey == ProviderCustomOpenAi) return modelId;
+            return RetiredModels.TryGetValue(modelId.Trim(), out var replacement) ? replacement : modelId;
+        }
 
         /// <summary>
         /// Returns the model array for a given provider key string.

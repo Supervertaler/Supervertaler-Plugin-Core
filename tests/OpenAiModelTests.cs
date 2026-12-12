@@ -6,7 +6,7 @@ namespace Supervertaler.Core.Tests
     /// <summary>
     /// The OpenAI short list - OpenAI's three current tiers - and what the cost
     /// figures and the tool-using chat rest on, as OpenAI's model pages give them
-    /// (checked 2026-10-07).
+    /// (checked 2026-10-07; GPT-6.3 Astra, 6.2 Sol and 6.1 Terra 2026-12-12).
     /// </summary>
     [Tests]
     internal static class OpenAiModelTests
@@ -16,17 +16,17 @@ namespace Supervertaler.Core.Tests
 
         public static void TheShortList_IsAstraSolLuna_MostCapableFirst()
         {
-            Assert.True(LlmModels.OpenAiModels.Select(m => m.Id).SequenceEqual(new[] { "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna" }),
-                "Astra, 6.1 Sol, Luna: " + string.Join(", ", LlmModels.OpenAiModels.Select(m => m.Id)));
-            foreach (var id in new[] { "openai/gpt-6-astra", "openai/gpt-6.1-sol", "openai/gpt-6-luna" })
+            Assert.True(LlmModels.OpenAiModels.Select(m => m.Id).SequenceEqual(new[] { "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna" }),
+                "6.3 Astra, 6.2 Sol, Luna: " + string.Join(", ", LlmModels.OpenAiModels.Select(m => m.Id)));
+            foreach (var id in new[] { "openai/gpt-6.3-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna" })
                 Assert.True(LlmModels.OpenRouterModels.Any(m => m.Id == id), id + " is on the OpenRouter list");
             Assert.True(!LlmModels.OpenRouterModels.Any(m => m.Id.StartsWith("openai/gpt-5", StringComparison.Ordinal)),
                 "no GPT-5 left on the OpenRouter list");
         }
 
-        public static void TheDefault_IsGpt61Sol_AndOnTheList()
+        public static void TheDefault_IsGpt62Sol_AndOnTheList()
         {
-            Assert.Equal("gpt-6.1-sol", LlmModels.DefaultOpenAiModelId, "OpenAI default");
+            Assert.Equal("gpt-6.2-sol", LlmModels.DefaultOpenAiModelId, "OpenAI default");
             Assert.True(LlmModels.FindModel(LlmModels.DefaultOpenAiModelId) != null, "the default is a listed model");
         }
 
@@ -34,7 +34,7 @@ namespace Supervertaler.Core.Tests
         {
             // A provider switch selects this, so for OpenAI it must not be Astra,
             // the first - and dearest - entry.
-            Assert.Equal("gpt-6.1-sol", LlmModels.DefaultModelId(LlmModels.ProviderOpenAi), "OpenAI");
+            Assert.Equal("gpt-6.2-sol", LlmModels.DefaultModelId(LlmModels.ProviderOpenAi), "OpenAI");
             // Claude's list runs cheapest first since 2026-11-18; its default is named too.
             Assert.Equal("claude-sonnet-5-5", LlmModels.DefaultModelId(LlmModels.ProviderClaude), "Claude");
             foreach (var key in LlmModels.AllProviderKeys)
@@ -57,7 +57,7 @@ namespace Supervertaler.Core.Tests
 
         public static void SupersededModels_StayPriced()
         {
-            foreach (var model in new[] { "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.4-mini" })
+            foreach (var model in new[] { "gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.4-mini" })
                 Assert.True(TokenEstimator.HasPricing(model), model + " is still costed for anyone who has it saved");
         }
 
@@ -78,6 +78,24 @@ namespace Supervertaler.Core.Tests
             Assert.Equal(2.50m, TokenEstimator.ComputeActualCost("gpt-6.1-sol", 0, 0, 1_000_000, 0), "gpt-6.1-sol: cache write $2.50/MTok");
             Assert.Equal(12.50m, TokenEstimator.ComputeActualCost("gpt-6-astra", 0, 0, 1_000_000, 0), "gpt-6-astra: cache write $12.50/MTok");
             Assert.Equal(0.125m, TokenEstimator.ComputeActualCost("gpt-6-luna", 0, 0, 1_000_000, 0), "gpt-6-luna: cache write $0.125/MTok");
+        }
+
+        public static void TheDecemberModels_ArePricedAsPublished()
+        {
+            // OpenAI's model pages, checked 2026-12-12; prompts up to 272,000 tokens.
+            Costs("gpt-6.3-astra", 1_000_000, 0, 0, 8.00m, "input $8/MTok");
+            Costs("gpt-6.3-astra", 0, 0, 1_000_000, 40.00m, "output $40/MTok");
+            Costs("gpt-6.3-astra", 0, 1_000_000, 0, 0.40m, "cached input $0.40/MTok (0.05x)");
+            Costs("gpt-6.2-astra", 0, 1_000_000, 0, 0.40m, "cached input $0.40/MTok (0.05x)");
+            Costs("gpt-6.2-sol", 1_000_000, 0, 0, 2.00m, "input $2/MTok");
+            Costs("gpt-6.2-sol", 0, 0, 1_000_000, 10.00m, "output $10/MTok");
+            Costs("gpt-6.2-sol", 0, 1_000_000, 0, 0.10m, "cached input $0.10/MTok (0.05x)");
+            Costs("gpt-6.1-terra", 1_000_000, 0, 0, 1.00m, "input $1/MTok");
+            Costs("gpt-6.1-terra", 0, 0, 1_000_000, 5.00m, "output $5/MTok");
+            Costs("gpt-6.1-terra", 0, 1_000_000, 0, 0.05m, "cached input $0.05/MTok (0.05x)");
+            Assert.Equal(10.00m, TokenEstimator.ComputeActualCost("gpt-6.3-astra", 0, 0, 1_000_000, 0), "gpt-6.3-astra: cache write $10/MTok");
+            Assert.Equal(2.50m, TokenEstimator.ComputeActualCost("gpt-6.2-sol", 0, 0, 1_000_000, 0), "gpt-6.2-sol: cache write $2.50/MTok");
+            Assert.Equal(1.25m, TokenEstimator.ComputeActualCost("gpt-6.1-terra", 0, 0, 1_000_000, 0), "gpt-6.1-terra: cache write $1.25/MTok");
         }
 
         public static void Gpt56_IsPricedAsOpenAiListsItNow()
@@ -103,7 +121,8 @@ namespace Supervertaler.Core.Tests
         public static void ToolRules_MatchWhatEachModelAccepts()
         {
             // Takes tools as they are: no opt-out, no fallback.
-            foreach (var id in new[] { "gpt-6-astra", "openai/gpt-6-astra", "claude-opus-5-5" })
+            foreach (var id in new[] { "gpt-6-astra", "openai/gpt-6-astra", "gpt-6.3-astra", "openai/gpt-6.3-astra", "gpt-6.2-astra",
+                "gpt-6.2-sol", "openai/gpt-6.2-sol", "openai/gpt-6.2-sol-pro", "claude-opus-5-5" })
             {
                 Assert.True(!LlmClient.RefusesToolsOnChatCompletions(id), id + " keeps its tools");
                 Assert.True(!LlmClient.RequiresReasoningEffortNoneWithTools(id), id + " is not sent reasoning_effort none");
@@ -115,7 +134,7 @@ namespace Supervertaler.Core.Tests
                 Assert.True(LlmClient.RequiresReasoningEffortNoneWithTools(id), id + " is sent reasoning_effort none with tools");
             }
             // Takes no tools on Chat Completions, and refuses "none".
-            foreach (var id in new[] { "gpt-6.1-sol", "openai/gpt-6.1-sol", "openai/gpt-6.1-sol-pro" })
+            foreach (var id in new[] { "gpt-6.1-sol", "openai/gpt-6.1-sol", "openai/gpt-6.1-sol-pro", "gpt-6.1-terra", "openai/gpt-6.1-terra" })
             {
                 Assert.True(LlmClient.RefusesToolsOnChatCompletions(id), id + " takes no tools on Chat Completions (Responses API for OpenAI direct, plain chat elsewhere)");
                 Assert.True(!LlmClient.RequiresReasoningEffortNoneWithTools(id), id + " is never sent reasoning_effort none");

@@ -182,7 +182,12 @@ namespace Supervertaler.Core
             // prompt_tokens_details.cache_write_tokens (OpenRouter uses the same
             // field); both are read (LlmClient.ExtractResponsesUsage,
             // ExtractOpenAiUsage). GPT-5.6 is not on that page any more and keeps 1x.
-            if (lc.Contains("gpt-6.1-sol"))
+            // GPT-6.3 Astra, 6.2 Astra and 6.2 Sol read at 0.05x too ($0.40 against
+            // $8, $0.10 against $2), and so does 6.1 Terra ($0.05 against $1);
+            // their writes are 1.25x ($10, $2.50, $1.25; OpenAI's model pages,
+            // checked 2026-12-12).
+            if (lc.Contains("gpt-6.1-sol") || lc.Contains("gpt-6.1-terra")
+                || lc.Contains("gpt-6.2-") || lc.Contains("gpt-6.3-"))
                 return (0.05m, 1.25m);
             if (lc.Contains("gpt-6"))
                 return (0.1m, 1.25m);

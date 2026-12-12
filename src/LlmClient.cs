@@ -183,12 +183,19 @@ namespace Supervertaler.Core
             }
         }
 
+        /// <summary>The model id requests go out with: the one asked for, or its
+        /// replacement when the provider has retired it.</summary>
+        internal string Model => _model;
+
         public LlmClient(string provider, string model, string apiKey,
                           string baseUrl = null, int maxTokens = 16384,
                           int ollamaTimeoutMinutes = 0)
         {
             _provider = provider ?? LlmModels.ProviderOpenAi;
-            _model = model ?? LlmModels.DefaultOpenAiModelId;
+            // A model the provider has retired goes to its replacement here, so
+            // every caller - settings saved long ago, a typed-in id, another
+            // product on this core - gets an answer instead of an error.
+            _model = LlmModels.CurrentModelId(_provider, model ?? LlmModels.DefaultOpenAiModelId);
             _apiKey = apiKey ?? "";
             _baseUrl = baseUrl;
             _maxTokens = maxTokens;
@@ -1077,8 +1084,12 @@ namespace Supervertaler.Core
             // dropped; 3.5 Flash-Lite in fact accepts one - checked 21 Oct 2026),
             // and Google advises leaving it alone on every Gemini 3 model. The rest
             // keep the 0.3 they have always had; 3.8 Flash, 3.1 Pro and 4 Argon
-            // accept it (Argon checked 29 Oct 2026).
-            if (!model.StartsWith("gemini-3.5", StringComparison.OrdinalIgnoreCase))
+            // accept it (Argon checked 29 Oct 2026). Gemini 4 is sent none: Google's
+            // Carbon migration guide says to remove temperature, top_p and top_k,
+            // which it ignores (aistudio.google.com/docs/whats-new-gemini-4-carbon,
+            // checked 12 Dec 2026).
+            if (!model.StartsWith("gemini-3.5", StringComparison.OrdinalIgnoreCase)
+                && !model.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase))
                 sb.Append(",\"temperature\":0.3");
 
             return sb.Append("}").ToString();
@@ -2318,9 +2329,13 @@ namespace Supervertaler.Core
         /// plain chat - it answers from the context in its prompt instead of
         /// looking things up - rather than failing on every message.
         ///
-        /// Only 6.1 Sol: the other GPT-6 models take tools here, Astra as they
-        /// are and Luna and GPT-6 Sol with reasoning_effort "none" (OpenAI's model
-        /// pages, checked 2026-10-07). Substring match, so the OpenRouter ids
+        /// Only 6.1 Sol and 6.1 Terra: the other GPT-6 models take tools here, Astra
+        /// as they are and Luna and GPT-6 Sol with reasoning_effort "none" (OpenAI's
+        /// model pages, checked 2026-10-07). 6.1 Terra's page says "Tool calling
+        /// requires the Responses API" (checked 2026-12-12), so it is treated like
+        /// 6.1 Sol; it is not on the short list, but a saved GPT-5 Mini moves to it
+        /// (LlmModels.RetiredModels). GPT-6.2 Sol and 6.3 Astra list function
+        /// calling on Chat Completions with no condition, like Astra. Substring match, so the OpenRouter ids
         /// ("openai/gpt-6.1-sol", "openai/gpt-6.1-sol-pro") are covered as well.
         /// Through OpenAI direct its tool chat runs on /v1/responses instead
         /// (CallOpenAiResponsesWithToolsAsync, from 18/19.20.201).
@@ -2328,7 +2343,8 @@ namespace Supervertaler.Core
         internal static bool RefusesToolsOnChatCompletions(string model)
         {
             if (string.IsNullOrEmpty(model)) return false;
-            return model.ToLowerInvariant().Contains("gpt-6.1-sol");
+            var lower = model.ToLowerInvariant();
+            return lower.Contains("gpt-6.1-sol") || lower.Contains("gpt-6.1-terra");
         }
 
         // ─── Servers on the translator's own machine ─────────────────
