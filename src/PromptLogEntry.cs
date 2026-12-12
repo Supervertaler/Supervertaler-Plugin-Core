@@ -27,7 +27,11 @@ namespace Supervertaler.Core.Models
         /// Alt+T does, and until 20.209 was logged as Alt+T was, so its cards and
         /// its costs could not be told from a translation's. Added last: the
         /// order of the others is not disturbed.</summary>
-        FuzzyFixer
+        FuzzyFixer,
+        /// <summary>Revise (Trados Batch Operations): a request proposing
+        /// changes to existing translations from the translator's prompt.
+        /// Added last, as FuzzyFixer was.</summary>
+        Revise
     }
 
     /// <summary>
@@ -124,6 +128,7 @@ namespace Supervertaler.Core.Models
                     // but shows it nameless - the AutoTagger bug in 20.14x.
                     case PromptLogFeature.FigureAnalysis: baseLabel = "Figure analysis"; break;
                     case PromptLogFeature.FuzzyFixer: baseLabel = "FuzzyFixer"; break;
+                    case PromptLogFeature.Revise: baseLabel = "Revise"; break;
                     default: baseLabel = "Unknown"; break;
                 }
 
