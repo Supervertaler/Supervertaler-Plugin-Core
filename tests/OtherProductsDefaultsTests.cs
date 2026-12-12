@@ -82,7 +82,7 @@ namespace Supervertaler.Core.Tests
             {
                 new PromptLibrary().EnsureDefaultPrompts();
                 var tagged = TaggedTrados(s.Trados);
-                Assert.Equal(10, tagged.Length, "all ten Trados built-ins: " + string.Join(", ", tagged));
+                Assert.Equal(11, tagged.Length, "all eleven Trados built-ins: " + string.Join(", ", tagged));
                 Assert.True(tagged.Contains(Define, StringComparer.OrdinalIgnoreCase), "Define among them");
                 Assert.True(File.Exists(Path.Combine(s.Trados, DefaultTranslation)), "and the untagged ones");
             }
@@ -97,10 +97,10 @@ namespace Supervertaler.Core.Tests
                 Assert.Equal(s.Shared, SupervertalerPaths.PromptLibraryDir, "the shared folder");
                 var lib = new PromptLibrary();
                 var removed = lib.EnsureDefaultPrompts();
-                Assert.Equal(10, TaggedTrados(s.Shared).Length, "the shared folder still gets the Trados built-ins");
+                Assert.Equal(11, TaggedTrados(s.Shared).Length, "the shared folder still gets the Trados built-ins");
                 Assert.Equal(0, removed.Count, "nothing removed");
                 Assert.Equal(0, lib.EnsureDefaultPrompts().Count, "nor on a second start");
-                Assert.Equal(10, TaggedTrados(s.Shared).Length, "still all there");
+                Assert.Equal(11, TaggedTrados(s.Shared).Length, "still all there");
                 Assert.True(!Directory.Exists(s.MemoQ) && !Directory.Exists(s.Trados), "no product folder made");
             }
         }
@@ -142,7 +142,7 @@ namespace Supervertaler.Core.Tests
                 var lib = new PromptLibrary();
                 var removed = lib.EnsureDefaultPrompts();
 
-                Assert.Equal(7, removed.Count, "the seven untouched copies: " + string.Join(", ", removed));
+                Assert.Equal(8, removed.Count, "the eight untouched copies: " + string.Join(", ", removed));
                 Assert.True(removed.Contains(Define, StringComparer.OrdinalIgnoreCase), "Define with the extra keys, read-only, BOM and LF");
                 Assert.True(!File.Exists(definePath), "and it is gone");
                 Assert.True(File.Exists(edited) && File.ReadAllText(edited).Contains("client's name"), "the edited copy stays as it was");
@@ -153,7 +153,7 @@ namespace Supervertaler.Core.Tests
                 Assert.Equal(0, lib.EnsureDefaultPrompts().Count, "the next start finds nothing more to do");
 
                 // The shared folder still has all of them.
-                Assert.Equal(10, TaggedTrados(s.Shared).Length, "the shared folder is not touched");
+                Assert.Equal(11, TaggedTrados(s.Shared).Length, "the shared folder is not touched");
             }
         }
 
@@ -173,7 +173,7 @@ namespace Supervertaler.Core.Tests
                 using (new FileStream(definePath, FileMode.Open, FileAccess.Read, FileShare.None))
                 {
                     var removed = lib.EnsureDefaultPrompts();
-                    Assert.Equal(9, removed.Count, "the other nine go: " + string.Join(", ", removed));
+                    Assert.Equal(10, removed.Count, "the other ten go: " + string.Join(", ", removed));
                     Assert.True(File.Exists(definePath), "the locked one stays");
                 }
                 var next = lib.EnsureDefaultPrompts();

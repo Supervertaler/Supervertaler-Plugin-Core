@@ -19,6 +19,16 @@ namespace Supervertaler.Core
     {
         private static string PromptsDir => SupervertalerPaths.PromptLibraryDir;
 
+        /// <summary>The shipped Revise template (Trados Batch Operations).</summary>
+        public const string DefaultRevisePromptName = "Default Revise Prompt";
+
+        /// <summary>
+        /// Opens the paragraph of the Default Revise Prompt that the translator
+        /// replaces with the change to make. A Revise run whose prompt still holds
+        /// it is refused before anything is sent: the template asks for nothing.
+        /// </summary>
+        public const string RevisePlaceholder = "Describe the change here.";
+
         /// <summary>
         /// Full path to the prompts folder on disk.
         /// </summary>
@@ -1897,6 +1907,33 @@ IMPORTANT RULES:
 - Report each distinct issue on its own ISSUE block if a segment has multiple British English forms.
 - You MUST review ALL segments. Do not stop early or summarize remaining segments as ""OK"".
 - If a segment contains multiple British English words, list each as a separate ISSUE block under the same segment header."
+                },
+
+                // ─── Revise (Trados Batch Operations) ─────────────────────
+                // A template: Revise has no built-in task, so this prompt is where
+                // the change is described. Trados refuses a run while the prompt
+                // still holds RevisePlaceholder, so an untouched copy never sends
+                // every segment to the AI with nothing to do.
+                new PromptTemplate
+                {
+                    Name = DefaultRevisePromptName,
+                    App = "trados",
+                    Description = "Template for a Revise run: describe the change to make to existing translations, then run it",
+                    Category = "Revise/Default",
+                    IsDefault = true,
+                    Content = @"# The change to make
+
+" + RevisePlaceholder + @" Replace this paragraph with a description of the change, in a sentence or two. Examples:
+- Address the reader formally: use ""vous"" instead of ""tu"", with the matching verb forms and possessives.
+- Use British spelling throughout: -ise, -our, -re.
+- Translate ""widget"" as ""module"" from now on, and adjust articles and agreement to match.
+
+# How to revise
+
+- Change a segment only where the change above applies to it. Answer UNCHANGED for every other segment.
+- Make the change completely: adjust whatever it affects grammatically, such as articles, agreement, verb forms and possessives.
+- Do not improve, polish or correct anything else, even where you would phrase it differently. This is not a proofread.
+- Keep the terminology in the # TERMBASE section, unless the change above is about one of those terms."
                 },
 
                 // ─── QuickLauncher ─────────────────────────────────────

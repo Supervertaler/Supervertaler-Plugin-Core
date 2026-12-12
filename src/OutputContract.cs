@@ -134,6 +134,60 @@ namespace Supervertaler.Core
         }
 
         /// <summary>
+        /// The promise for a Revise request: the selected prompt describes a change
+        /// to make to translations that exist (a form of address, a spelling
+        /// convention, a client rule, a term whose change reaches the grammar), and
+        /// the reply proposes a revised target for each segment the change applies
+        /// to. Only the format and the "change nothing else" rule are fixed here;
+        /// what to change is entirely the prompt's, with no reviewer persona or
+        /// quality checks around it. A host shows each REVISED segment as a
+        /// proposal and writes its Revised line only when the translator accepts
+        /// it, after checking that the segment still reads as it did and that the
+        /// line carries the source's tags (Trados: Apply on the Reports tab).
+        /// </summary>
+        public static readonly string ReviseText = Revise(withSource: true);
+
+        /// <summary><see cref="ReviseText"/> for a request sent without the
+        /// source: a change that needs only the translation, such as a spelling
+        /// convention, at roughly half the tokens.</summary>
+        public static readonly string ReviseTargetOnlyText = Revise(withSource: false);
+
+        /// <summary>The words a Revise reply's verdicts use. A host's parser
+        /// reads these, so they are written down once.</summary>
+        public const string ReviseUnchanged = "UNCHANGED";
+        public const string ReviseRevised = "REVISED";
+
+        private static string Revise(bool withSource)
+        {
+            var lines = new System.Collections.Generic.List<string>
+            {
+                Heading,
+                "",
+                "Fixed. It applies whatever the instructions above say.",
+                "",
+                "- Give one answer for every segment you are given, in the order given, each headed by the",
+                "  segment's number exactly as it was given: [SEGMENT 0001]. Nothing before the first answer and",
+                "  nothing after the last: no preamble, no summary, no markdown, no code fences.",
+                "- A segment the instructions do not ask you to change is one line: [SEGMENT 0001] " + ReviseUnchanged,
+                "- A segment you change is [SEGMENT 0001] " + ReviseRevised + ", followed by these lines, each on a line of its own:",
+                "      Change: <what you changed, 3 to 15 words>",
+                "      Revised: <the segment's whole translation with the change made>",
+                "- Change only what the instructions ask for, and what that change forces on the words around it",
+                "  (articles, agreement, verb forms, possessives). Every other word, space and punctuation mark stays",
+                "  exactly as it was, even where you would phrase it differently.",
+                "- The Revised line comes last. Keep every inline tag and placeholder exactly as written, around the",
+                "  same words. It may be written into the segment as it stands, so it holds the translation and",
+                "  nothing else. A translation that runs over several lines keeps its line breaks.",
+                "- Write the Change line in English unless the instructions above say otherwise.",
+            };
+            lines.Add(withSource
+                ? "- The source is there for reference. Revise the translation, never the source."
+                : "- This request carries no source text. Work from the translation alone.");
+            lines.Add("- Never put commentary anywhere else in the reply.");
+            return string.Join(Environment.NewLine, lines);
+        }
+
+        /// <summary>
         /// Said once more, in front of the segment, when the first reply broke the
         /// contract and the request is being made again.
         /// </summary>

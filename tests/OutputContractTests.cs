@@ -186,6 +186,28 @@ namespace Supervertaler.Core.Tests
             Assert.True(t.IndexOf('—') < 0, "no em dash");
         }
 
+        public static void ReviseContract_FixesTheFormatTheParserReads()
+        {
+            foreach (var t in new[] { OutputContract.ReviseText, OutputContract.ReviseTargetOnlyText })
+            {
+                Assert.True(t.StartsWith(OutputContract.Heading, StringComparison.Ordinal), "starts with its heading");
+                foreach (var part in new[] { "[SEGMENT 0001] " + OutputContract.ReviseUnchanged,
+                                             "[SEGMENT 0001] " + OutputContract.ReviseRevised, "Change:", "Revised:" })
+                    Assert.True(t.Contains(part), "names " + part);
+                Assert.True(t.IndexOf("Change:", StringComparison.Ordinal) < t.IndexOf("Revised:", StringComparison.Ordinal),
+                    "Revised comes after Change, last");
+                // The whole point of the mode: nothing but the asked-for change.
+                Assert.True(t.Contains("Change only what the instructions ask for"), "changes nothing else");
+                Assert.True(t.EndsWith("- Never put commentary anywhere else in the reply.", StringComparison.Ordinal), "ends as the others do");
+                Assert.True(t.IndexOf('—') < 0, "no em dash");
+                // No reviewer framing: the prompt is the task.
+                Assert.True(t.IndexOf("ISSUE", StringComparison.Ordinal) < 0 && t.IndexOf("Corrected:", StringComparison.Ordinal) < 0,
+                    "not the proofreading verdicts");
+            }
+            Assert.True(OutputContract.ReviseText.Contains("never the source"), "with the source: revise the translation only");
+            Assert.True(OutputContract.ReviseTargetOnlyText.Contains("no source text"), "without: says so");
+        }
+
         public static void DefaultTranslationPrompt_OldCopyIsRefreshed_EditedCopyIsNot()
         {
             const string oldLine = "- When a term has no established equivalent, keep the source term and add a brief explanation in parentheses if needed";
