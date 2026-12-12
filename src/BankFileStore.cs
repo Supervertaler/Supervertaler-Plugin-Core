@@ -382,6 +382,94 @@ namespace Supervertaler.Core
             }
         }
 
+        // ── A Markdown file outside the banks ────────────────────────────────
+        //
+        // The project instructions (ProjectInstructions) live in the CAT tool's
+        // project folder and are edited from outside as well - by a project
+        // manager, by the agency's own tools - so they are written exactly as bank
+        // files are: version check, own line endings and BOM, a backup, AtomicFile.
+
+        /// <summary>Where the previous version of such a file is kept:
+        /// <c>&lt;data folder&gt;\backups\project-instructions\&lt;folder&gt;-&lt;hash&gt;\&lt;file&gt;.bak</c>.</summary>
+        public static string OutsideBackupsDir => System.IO.Path.Combine(SupervertalerPaths.Root, "backups", "project-instructions");
+
+        /// <summary>
+        /// Any file, with its version. <see cref="BankFileResult.Ok"/> false with no
+        /// error text when it does not exist; an error when it cannot be read or is
+        /// not UTF-8 text.
+        /// </summary>
+        public static BankFileResult LoadFile(string fullPath)
+        {
+            var r = new BankFileResult();
+            if (!Outside(fullPath, OutsideBackupsDir, r, out var t)) return r;
+
+            var snap = Snapshot.Take(t.FullPath, r.Path, out var error);
+            if (error != null) return Fail(r, error);
+            if (!snap.Exists) return r;
+
+            r.Ok = true;
+            r.Content = snap.Text;
+            r.Version = snap.Version;
+            return r;
+        }
+
+        /// <summary>
+        /// Creates (<paramref name="ifVersion"/> = <see cref="NewFile"/>) or replaces
+        /// a file anywhere, with the same version check, backup and care for line
+        /// endings as a bank file. The folder must exist: a file is never written
+        /// into a folder that has moved away.
+        /// </summary>
+        public static BankFileResult SaveFile(string fullPath, string content, string ifVersion) =>
+            SaveFile(fullPath, content, ifVersion, OutsideBackupsDir);
+
+        /// <summary>As above, with the backups under <paramref name="backupsRoot"/> (for tests).</summary>
+        internal static BankFileResult SaveFile(string fullPath, string content, string ifVersion, string backupsRoot)
+        {
+            var r = new BankFileResult();
+            if (!Outside(fullPath, backupsRoot, r, out var t)) return r;
+            if (string.IsNullOrWhiteSpace(ifVersion)) return Fail(r, NeedVersion);
+            if (!Directory.Exists(System.IO.Path.GetDirectoryName(t.FullPath)))
+                return Fail(r, "The folder " + System.IO.Path.GetDirectoryName(t.FullPath) + " does not exist (any more), so nothing was written.");
+
+            lock (WriteLock)
+            {
+                if (!TakeChecked(t, ifVersion, r, out var snap)) return r;
+                return Commit(t, snap, Conform(content ?? "", snap.Lines.Newline, snap.Lines.TrailingNewline), r);
+            }
+        }
+
+        private static bool Outside(string fullPath, string backupsRoot, BankFileResult r, out Target t)
+        {
+            t = null;
+            string full;
+            try { full = System.IO.Path.GetFullPath(fullPath ?? ""); }
+            catch (Exception ex) { Fail(r, "Not a usable path: " + ex.Message); return false; }
+
+            var folder = System.IO.Path.GetDirectoryName(full) ?? "";
+            var name = System.IO.Path.GetFileName(full);
+            if (name.Length == 0) { Fail(r, fullPath + " is not a file."); return false; }
+
+            // One backup folder per project folder: the name to recognise it by,
+            // and a hash of the whole path so two projects called the same do not
+            // share one.
+            string hash;
+            using (var sha = SHA256.Create())
+            {
+                var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(folder.ToLowerInvariant()));
+                hash = string.Concat(bytes.Take(4).Select(b => b.ToString("x2")));
+            }
+            var leaf = System.IO.Path.GetFileName(folder.TrimEnd('\\', '/'));
+            r.Path = name;
+            t = new Target
+            {
+                BankName = null,
+                FullPath = full,
+                BackupPath = System.IO.Path.Combine(backupsRoot,
+                    (string.IsNullOrEmpty(leaf) ? "folder" : leaf) + "-" + hash, name + ".bak"),
+            };
+            return true;
+        }
+
         // ── Where ────────────────────────────────────────────────────────────
 
         private sealed class Target
@@ -595,7 +683,7 @@ namespace Supervertaler.Core
             return false;
         }
 
-        private BankFileResult Commit(Target t, Snapshot before, string newText, BankFileResult r)
+        private static BankFileResult Commit(Target t, Snapshot before, string newText, BankFileResult r)
         {
             var bytes = Encode(newText, before.Bom);
             if (before.Exists && bytes.SequenceEqual(before.Bytes))

@@ -537,10 +537,17 @@ namespace Supervertaler.Core
 
         /// <summary>As above, with the project file (<see cref="MemoryBanks.ProjectsFolder"/>)
         /// at the top: it is the most specific source, and holds for this project only.</summary>
-        public static List<string> PrecedenceLayers(bool hasProject, bool hasClient, bool hasShared)
+        public static List<string> PrecedenceLayers(bool hasProject, bool hasClient, bool hasShared) =>
+            PrecedenceLayers(hasProject, false, hasClient, hasShared);
+
+        /// <summary>As above, with the project instructions (<see cref="ProjectInstructions"/>)
+        /// between the project notes and the client: written for this project, so above
+        /// the client's bank, but before the work, so below what was decided during it.</summary>
+        public static List<string> PrecedenceLayers(bool hasProject, bool hasInstructions, bool hasClient, bool hasShared)
         {
             var layers = new List<string>();
             if (hasProject) layers.Add("The project section of this # SUPERMEMORY block: notes for this project only.");
+            if (hasInstructions) layers.Add("The project instructions section: written for this project before the work started.");
             if (hasClient) layers.Add("The client section of this # SUPERMEMORY block, including its term decisions.");
             layers.Add("The # TERMBASE section, where this request has one.");
             if (hasShared) layers.Add("The house defaults in this # SUPERMEMORY block.");
@@ -571,9 +578,19 @@ namespace Supervertaler.Core
         /// <summary>
         /// Formats the KB context as a prompt-ready Markdown section.
         /// </summary>
-        public static string FormatForPrompt(KbContext ctx)
+        public static string FormatForPrompt(KbContext ctx) => FormatForPrompt(ctx, null);
+
+        /// <summary>
+        /// As above, with the project's instructions (<see cref="ProjectInstructions.Load"/>)
+        /// between the client section and the project notes, in the order of the
+        /// block's precedence list. With no bank content, the instructions on their
+        /// own; null when there is neither.
+        /// </summary>
+        public static string FormatForPrompt(KbContext ctx, ProjectInstructions.Loaded instructions)
         {
-            if (ctx == null || !ctx.HasContent) return null;
+            var hasInstructions = instructions != null && instructions.HasContent;
+            if (ctx == null || !ctx.HasContent)
+                return hasInstructions ? ProjectInstructions.FormatSection(instructions, false, false) : null;
 
             var sb = new StringBuilder(4096);
             sb.AppendLine("# SUPERMEMORY");
@@ -598,7 +615,7 @@ namespace Supervertaler.Core
 
             bool hasProject = !string.IsNullOrWhiteSpace(ctx.ProjectText);
 
-            AppendPrecedence(sb, PrecedenceLayers(hasProject, hasClient, hasShared), hasLanguageFiles);
+            AppendPrecedence(sb, PrecedenceLayers(hasProject, hasInstructions, hasClient, hasShared), hasLanguageFiles);
 
             if (hasShared)
             {
@@ -659,6 +676,14 @@ namespace Supervertaler.Core
                 AppendSection(sb, title, null, ctx.ExtraArticles[i]);
             }
 
+            if (hasInstructions)
+            {
+                sb.AppendLine();
+                sb.AppendLine("---");
+                sb.AppendLine();
+                sb.AppendLine(ProjectInstructions.FormatSection(instructions, true, hasProject));
+            }
+
             if (hasProject)
             {
                 sb.AppendLine();
@@ -666,8 +691,14 @@ namespace Supervertaler.Core
                 sb.AppendLine();
                 sb.AppendLine("# Project: " + (ctx.ProjectName ?? "current"));
                 sb.AppendLine();
-                sb.AppendLine("**For this project only. Overrides the client section"
-                    + (hasShared ? " and the house defaults" : "") + " above.**");
+                var overrides = new List<string>();
+                if (hasInstructions) overrides.Add("the project instructions");
+                overrides.Add("the client section");
+                if (hasShared) overrides.Add("the house defaults");
+                var overridden = overrides.Count == 1
+                    ? overrides[0]
+                    : string.Join(", ", overrides.Take(overrides.Count - 1)) + " and " + overrides[overrides.Count - 1];
+                sb.AppendLine("**For this project only. Overrides " + overridden + " above.**");
                 AppendSection(sb, "Project notes", null, ctx.ProjectText);
             }
 
