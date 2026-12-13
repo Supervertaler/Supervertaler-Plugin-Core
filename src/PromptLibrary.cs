@@ -727,10 +727,16 @@ namespace Supervertaler.Core
             // "Name (2)" -> base "Name", so a clone of a clone counts on.
             var baseName = Regex.Replace(source.Name ?? "Prompt", @"\s\(\d+\)$", "");
             var tag = AppTag(source.App);
+            // A name no prompt in the library has, in any folder: the Batch list shows
+            // names only, and a copy made before 213 ("Default Revise Prompt (2)" in
+            // Revise/Default) would otherwise get a namesake in Revise.
+            Refresh();   // what is on disk now, not what was there at the last load
+            var taken = new HashSet<string>(_cache.Select(p => p.Name ?? ""), StringComparer.OrdinalIgnoreCase);
             string cloneName = null, clonePath = null;
             for (int i = 2; i <= 99 && cloneName == null; i++)
             {
                 var candidate = baseName + " (" + i + ")";
+                if (taken.Contains(candidate)) continue;
                 var stem = SanitizeFileName(candidate);
                 var path = Path.Combine(targetDir, stem + tag + ".md");
                 if (File.Exists(path) || File.Exists(Path.Combine(targetDir, stem + ".md"))) continue;
