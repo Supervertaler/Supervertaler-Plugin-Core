@@ -80,10 +80,21 @@ namespace Supervertaler.Core
             // matches the default domain exactly) to avoid marking user clones.
             var defaultLookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var b in GetDefaultPromptDefinitions())
+            {
                 defaultLookup[b.Name] = b.Category ?? "";
+                // The name is read from the filename, which may be the sanitised one.
+                defaultLookup[SanitizeFileName(b.Name)] = b.Category ?? "";
+            }
             foreach (var p in _cache)
             {
                 string defaultCategory;
+                // "default: true" alone does not make a prompt the shipped one: Clone
+                // copied that key verbatim until 213, so every copy made before then
+                // ("Default Revise Prompt (2)") still carries it and opened locked.
+                // A shipped prompt always has a shipped prompt's name.
+                if (p.IsDefault && !defaultLookup.ContainsKey(p.Name))
+                    p.IsDefault = false;
+
                 if (defaultLookup.TryGetValue(p.Name, out defaultCategory))
                 {
                     // Match if the prompt is in the expected Default domain,
@@ -672,6 +683,121 @@ namespace Supervertaler.Core
                 File.Delete(prompt.FilePath);
 
             Refresh();
+        }
+
+        /// <summary>Front-matter keys a copy must not inherit: they mark the
+        /// shipped prompt, which the editor locks.</summary>
+        private static readonly string[] ShippedOnlyKeys = { "default", "built_in", "read_only" };
+
+        /// <summary>
+        /// Copies a prompt into a new file the user owns, and returns it (null when
+        /// there is nothing to copy, or no free name up to "(99)").
+        ///
+        /// <para>The copy is "Name (2)", "(3)"... ("Name (2)" cloned again gives
+        /// "Name (3)", not "Name (2) (2)"). It loses the keys that mark a shipped
+        /// prompt (<see cref="ShippedOnlyKeys"/>); until 213 it kept "default: true"
+        /// and opened as locked as the original. A copy of a prompt in a "Default"
+        /// (or legacy "Built-in") folder goes one folder up, e.g. Revise/Default to
+        /// Revise, with its category changed to match: a Default folder holds the
+        /// shipped prompts, and a copy of one is the user's. Everything else in the
+        /// file - other keys, line endings, BOM, body - is kept as it was.</para>
+        /// </summary>
+        public PromptTemplate ClonePrompt(PromptTemplate source)
+        {
+            if (source == null || string.IsNullOrEmpty(source.FilePath) || !File.Exists(source.FilePath))
+                return null;
+
+            var bytes = File.ReadAllBytes(source.FilePath);
+            var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            var text = new UTF8Encoding(false).GetString(bytes, hasBom ? 3 : 0, bytes.Length - (hasBom ? 3 : 0));
+
+            // Where the copy goes: the source's folder, without "Default"/"Built-in".
+            var root = PromptsDir;
+            var relDir = (Path.GetDirectoryName(GetRelativePath(source.FilePath, root)) ?? "")
+                .Replace('\\', '/');
+            var kept = relDir.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(s => !s.Equals("Default", StringComparison.OrdinalIgnoreCase)
+                         && !s.Equals("Built-in", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            var movedUp = kept.Length != relDir.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries).Length;
+            var targetCategory = string.Join("/", kept);
+            var targetDir = kept.Aggregate(root, Path.Combine);
+            Directory.CreateDirectory(targetDir);
+
+            // "Name (2)" -> base "Name", so a clone of a clone counts on.
+            var baseName = Regex.Replace(source.Name ?? "Prompt", @"\s\(\d+\)$", "");
+            var tag = AppTag(source.App);
+            string cloneName = null, clonePath = null;
+            for (int i = 2; i <= 99 && cloneName == null; i++)
+            {
+                var candidate = baseName + " (" + i + ")";
+                var stem = SanitizeFileName(candidate);
+                var path = Path.Combine(targetDir, stem + tag + ".md");
+                if (File.Exists(path) || File.Exists(Path.Combine(targetDir, stem + ".md"))) continue;
+                cloneName = candidate;
+                clonePath = path;
+            }
+            if (cloneName == null) return null;
+
+            // Only the front-matter lines change. Each line keeps its own ending and
+            // everything after the closing "---" is copied as it is: a file can mix
+            // CRLF and LF, and a copy that differs from its original on every line
+            // is a whole-file diff in git and Obsidian.
+            var outText = new StringBuilder(text.Length);
+            var pos = 0;
+            var lineNo = 0;
+            var inFrontMatter = false;
+            // No closing "---": the loader reads the whole file as content, so it is
+            // copied untouched rather than edited as front matter.
+            if (Regex.Matches(text, @"^---[ \t]*\r?$", RegexOptions.Multiline).Count < 2)
+            {
+                outText.Append(text);
+                pos = text.Length;
+            }
+            while (pos < text.Length)
+            {
+                var lf = text.IndexOf('\n', pos);
+                var end = lf < 0 ? text.Length : lf + 1;
+                var raw = text.Substring(pos, end - pos);
+                var eol = raw.EndsWith("\r\n") ? "\r\n" : raw.EndsWith("\n") ? "\n" : "";
+                var line = raw.Substring(0, raw.Length - eol.Length);
+                pos = end;
+
+                if (lineNo++ == 0)
+                {
+                    inFrontMatter = line.Trim() == "---";
+                    outText.Append(raw);
+                    if (!inFrontMatter) { outText.Append(text, pos, text.Length - pos); break; }
+                    continue;
+                }
+                if (line.Trim() == "---")
+                {
+                    outText.Append(raw).Append(text, pos, text.Length - pos);
+                    break;
+                }
+
+                var colon = line.IndexOf(':');
+                if (colon > 0 && !char.IsWhiteSpace(line[0]))
+                {
+                    var key = line.Substring(0, colon).Trim().ToLowerInvariant();
+                    if (ShippedOnlyKeys.Contains(key))
+                        continue;
+                    if (key == "name")
+                        raw = "name: \"" + EscapeYamlString(cloneName) + "\"" + eol;
+                    else if (movedUp && (key == "category" || key == "domain"))
+                        raw = key + ": \"" + EscapeYamlString(targetCategory) + "\"" + eol;
+                }
+                outText.Append(raw);
+            }
+            using (var fs = new FileStream(clonePath, FileMode.CreateNew, FileAccess.Write))
+            {
+                var outBytes = new UTF8Encoding(false).GetBytes(outText.ToString());
+                if (hasBom) fs.Write(new byte[] { 0xEF, 0xBB, 0xBF }, 0, 3);
+                fs.Write(outBytes, 0, outBytes.Length);
+            }
+
+            Refresh();
+            return _cache.FirstOrDefault(p => string.Equals(p.FilePath, clonePath, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
