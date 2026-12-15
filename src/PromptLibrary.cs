@@ -835,6 +835,7 @@ namespace Supervertaler.Core
             // never user-cloned/edited copies – those keep their default: false flag).
             RefreshOutdatedDefaultProofreadingPrompt();
             RefreshOutdatedDefaultTranslationPrompt();
+            RefreshOutdatedDefaultRevisePrompt();
 
             foreach (var def in GetDefaultPromptDefinitions())
             {
@@ -1200,6 +1201,50 @@ namespace Supervertaler.Core
             return !string.IsNullOrEmpty(content)
                 && IsDefaultPromptFile(content)
                 && content.Contains("keep the source term and add a brief explanation in parentheses if needed");
+        }
+
+        /// <summary>
+        /// Replaces the Default Revise Prompt as 213 shipped it, whose two
+        /// headings were "#": a Revise request sends the prompt under its own
+        /// # INSTRUCTIONS heading, and the prompt's headings read as sections
+        /// beside it. Deleted here and written again by the loop that follows,
+        /// as the other built-ins are refreshed; a translator's own copy (a
+        /// clone, flagged default: false) is never touched.
+        /// </summary>
+        private void RefreshOutdatedDefaultRevisePrompt()
+        {
+            try
+            {
+                // With the product marker (" [Trados]") or, as an older start
+                // may have left it, without: the loop renames that one.
+                var folder = Path.Combine(PromptsDir, "Revise", "Default");
+                var stem = SanitizeFileName(DefaultRevisePromptName);
+                foreach (var filePath in new[] { Path.Combine(folder, stem + AppTag("trados") + ".md"), Path.Combine(folder, stem + ".md") })
+                {
+                    if (!File.Exists(filePath)) continue;
+
+                    string content;
+                    try { content = File.ReadAllText(filePath); }
+                    catch { continue; }
+
+                    if (IsOutdatedDefaultRevisePrompt(content))
+                    {
+                        try { File.Delete(filePath); }
+                        catch { /* ignore - file locked or permissions */ }
+                    }
+                }
+            }
+            catch { /* defensive - never break startup over a prompt-refresh error */ }
+        }
+
+        /// <summary>The Default Revise Prompt as 213 wrote it: still flagged
+        /// default, with "# The change to make" as a top-level heading.</summary>
+        internal static bool IsOutdatedDefaultRevisePrompt(string content)
+        {
+            if (string.IsNullOrEmpty(content) || !IsDefaultPromptFile(content)) return false;
+            foreach (var line in content.Replace("\r\n", "\n").Split('\n'))
+                if (line.TrimEnd() == "# The change to make") return true;
+            return false;
         }
 
         private void RefreshOutdatedDefaultProofreadingPrompt()
@@ -2053,14 +2098,14 @@ IMPORTANT RULES:
                     Description = "Template for a Revise run: describe the change to make to existing translations, then run it",
                     Category = "Revise/Default",
                     IsDefault = true,
-                    Content = @"# The change to make
+                    Content = @"## The change to make
 
 " + RevisePlaceholder + @" Replace this paragraph with a description of the change, in a sentence or two. Examples:
 - Address the reader formally: use ""vous"" instead of ""tu"", with the matching verb forms and possessives.
 - Use British spelling throughout: -ise, -our, -re.
 - Translate ""widget"" as ""module"" from now on, and adjust articles and agreement to match.
 
-# How to revise
+## How to revise
 
 - Change a segment only where the change above applies to it. Answer UNCHANGED for every other segment.
 - Make the change completely: adjust whatever it affects grammatically, such as articles, agreement, verb forms and possessives.

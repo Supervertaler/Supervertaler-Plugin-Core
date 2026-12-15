@@ -285,7 +285,10 @@ namespace Supervertaler.Core
             {
                 var line = raw.Trim();
                 if (line.Length == 0) continue;
-                if (line.StartsWith("# Instructions for ", StringComparison.Ordinal)) continue;
+                // The heading names the project, so any name will do: "##" from
+                // 214, "#" in a file made before.
+                if (line.StartsWith("## Instructions for ", StringComparison.Ordinal)
+                    || line.StartsWith("# Instructions for ", StringComparison.Ordinal)) continue;
                 if (!skeleton.Contains(line)) return false;
             }
             return true;
@@ -351,7 +354,10 @@ namespace Supervertaler.Core
                     sb.AppendLine("## " + part.FileName);
                     sb.AppendLine();
                 }
-                sb.AppendLine(part.Text);
+                // The file's own headings go under the section's (and under the
+                // file's name when there are several): a "# Instructions for ..."
+                // left as it is reads as a new section of the prompt.
+                sb.AppendLine(MarkdownHeadings.NestUnder(part.Text, several ? 3 : 2));
                 if (part.Truncated)
                 {
                     sb.AppendLine();
@@ -396,7 +402,7 @@ namespace Supervertaler.Core
         }
 
         /// <summary>
-        /// What a new file starts with: a heading and a short note on what goes
+        /// What a new file starts with: a level-2 heading and a short note on what goes
         /// in, which a project manager overwrites. Only headings and the note:
         /// nothing in it reads as an instruction, so an untouched file instructs
         /// the model to do nothing in particular.
@@ -404,7 +410,9 @@ namespace Supervertaler.Core
         public static string Skeleton(string projectName)
         {
             var title = string.IsNullOrWhiteSpace(projectName) ? "this project" : projectName.Trim();
-            return "# Instructions for " + title + "\r\n"
+            // "##": the file is sent under a heading of the prompt's own
+            // (FormatSection), and a "#" would read as a section beside it.
+            return "## Instructions for " + title + "\r\n"
                 + "\r\n"
                 + "<!-- Written before the work starts: the client's instructions, the purpose and audience\r\n"
                 + "     of the text, and anything sensitive. Supervertaler sends this file with every AI task\r\n"

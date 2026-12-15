@@ -764,7 +764,10 @@ namespace Supervertaler.Core
             sb.AppendLine("## " + heading + (string.IsNullOrEmpty(name) ? "" : ": " + name));
             sb.AppendLine();
             AppendUnverifiedMarker(sb, text);
-            sb.AppendLine(text.Trim());
+            // Under the "##" just written: a bank file's own "# Project: ..." or
+            // "# <bank>" title would otherwise read as a section of the prompt
+            // beside # SUPERMEMORY, with the rest of the block under it.
+            sb.AppendLine(MarkdownHeadings.NestUnder(text.Trim(), 3));
         }
 
         // ─── Private helpers ─────────────────────────────────────────

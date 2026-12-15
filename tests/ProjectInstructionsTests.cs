@@ -262,6 +262,108 @@ namespace Supervertaler.Core.Tests
             }
         }
 
+        // ── Headings one level down (214) ─────────────────────────────────────
+
+        /// <summary>Every heading of <paramref name="block"/> at the start of a
+        /// line, in order, as "#..# text".</summary>
+        private static string[] Headings(string block) =>
+            block.Replace("\r\n", "\n").Split('\n').Where(l => l.StartsWith("#", StringComparison.Ordinal)).ToArray();
+
+        public static void Prompt_TheFilesOwnHeadingsSitUnderTheSection()
+        {
+            using (var f = new Folder())
+            {
+                // A user's own file, with "#" for its title and "##" below it.
+                f.Write(ProjectInstructions.FileName,
+                    "# Brief for PROJ-001\r\n\r\nAudience: patients.\r\n\r\n## Terms\r\n\r\nKeep 'stent'.\r\n");
+                var alone = MemoryBankReader.FormatForPrompt(null, ProjectInstructions.Load(f.Project, "nl-BE"));
+                var h = Headings(alone);
+                Assert.True(h.Count(x => x.StartsWith("# ", StringComparison.Ordinal)) == 1 && h[0] == "# PROJECT INSTRUCTIONS",
+                    "standing alone: the section's is the only top-level heading, got " + string.Join(" | ", h));
+                Assert.True(h.Contains("## Brief for PROJ-001") && h.Contains("### Terms"), "the file's, one level down, in order");
+                Assert.True(alone.Contains("Audience: patients.") && alone.Contains("Keep 'stent'."), "and its text as it was");
+
+                // Inside the bank: under # Project instructions, beside # Client.
+                var bank = Path.Combine(f.Dir, "memory-banks", "acme");
+                Directory.CreateDirectory(bank);
+                File.WriteAllText(Path.Combine(bank, "brief.md"), "# Acme\r\n\r\nFormal register.\r\n");
+                var ctx = new MemoryBankReader(bank).LoadContext("PROJ-001", null, "en", "nl-BE", tokenBudget: 0);
+                var inBank = Headings(MemoryBankReader.FormatForPrompt(ctx, ProjectInstructions.Load(f.Project, "nl-BE")));
+                int at = Array.IndexOf(inBank, "# Project instructions");
+                Assert.True(at > 0 && inBank[at + 1] == "## Brief for PROJ-001" && inBank[at + 2] == "### Terms",
+                    "in the bank: under # Project instructions, got " + string.Join(" | ", inBank));
+
+                // Several files: each under its "## file name".
+                f.Write("supervertaler-instructions.nl.md", "# Dutch\r\n\r\nUse 'u'.\r\n");
+                var several = Headings(MemoryBankReader.FormatForPrompt(null, ProjectInstructions.Load(f.Project, "nl-BE")));
+                Assert.True(several.Contains("## supervertaler-instructions.nl.md") && several.Contains("### Dutch")
+                    && several.Contains("### Brief for PROJ-001") && several.Contains("#### Terms"),
+                    "several files: under each file's name, got " + string.Join(" | ", several));
+            }
+        }
+
+        public static void Template_IsLevelTwo_AndAnOldTemplateIsStillEmpty()
+        {
+            Assert.True(ProjectInstructions.Skeleton("PROJ-001").StartsWith("## Instructions for PROJ-001\r\n"), "the template's heading is ##");
+            using (var f = new Folder())
+            {
+                // As the template is now: sent unchanged, no deeper.
+                f.Write(ProjectInstructions.FileName, ProjectInstructions.Skeleton("PROJ-001") + "\r\nAudience: patients.\r\n");
+                var block = MemoryBankReader.FormatForPrompt(null, ProjectInstructions.Load(f.Project, "nl-BE"));
+                Assert.True(block.Contains("\n## Instructions for PROJ-001") && !block.Contains("### Instructions"), "a ## heading stays ##");
+
+                // As 214's first builds wrote it, untouched: still no instructions.
+                var old = ProjectInstructions.Skeleton("PROJ-001").Replace("## Instructions for", "# Instructions for");
+                f.Write(ProjectInstructions.FileName, old);
+                Assert.True(!ProjectInstructions.Load(f.Project, "nl-BE").HasContent, "an untouched file from the old template is empty");
+            }
+        }
+
+        public static void BankFiles_TheirTitlesSitUnderTheirSection()
+        {
+            using (var f = new Folder())
+            {
+                var bank = Path.Combine(f.Dir, "memory-banks", "acme");
+                Directory.CreateDirectory(Path.Combine(bank, "projects"));
+                File.WriteAllText(Path.Combine(bank, "brief.md"), "# Acme\r\n\r\nFormal register.\r\n\r\n## Standing instructions\r\n\r\n- Metric.\r\n");
+                File.WriteAllText(Path.Combine(bank, "projects", "PROJ-001.md"), MemoryBanks.ProjectSkeleton("PROJ-001")
+                    + "\r\n## Notes\r\n\r\nThe client prefers 'tilt gauge'.\r\n");
+                var ctx = new MemoryBankReader(bank).LoadContext("PROJ-001", null, "en", "nl-BE", tokenBudget: 0);
+                var block = MemoryBankReader.FormatForPrompt(ctx);
+                var h = Headings(block);
+                var tops = h.Where(x => x.StartsWith("# ", StringComparison.Ordinal)).ToArray();
+                Assert.True(tops.All(x => x == "# SUPERMEMORY" || x.StartsWith("# Client:", StringComparison.Ordinal)
+                        || x.StartsWith("# Project: ", StringComparison.Ordinal) || x == "# House defaults"),
+                    "only the block's own sections are top-level, got " + string.Join(" | ", tops));
+                int notes = Array.IndexOf(h, "## Project notes");
+                Assert.True(notes > 0 && h[notes + 1] == "### Project: PROJ-001" && h.Contains("#### Terminology") && h.Contains("#### Notes"),
+                    "the project file under ## Project notes, got " + string.Join(" | ", h));
+                int brief = Array.IndexOf(h, "## Brief");
+                Assert.True(brief > 0 && h[brief + 1] == "### Acme" && h[brief + 2] == "#### Standing instructions", "the brief under ## Brief");
+                Assert.True(block.Contains("The client prefers 'tilt gauge'."), "the text as it was");
+            }
+        }
+
+        public static void NestUnder_LeavesCodeAndHashtags_AndStopsAtSix()
+        {
+            var text = "# A\n#hashtag\n```\n# not a heading\n```\n##### Deep\n###### Deepest\n  # Indented\n";
+            var nested = MarkdownHeadings.NestUnder(text, 3);
+            Assert.Equal("### A\n#hashtag\n```\n# not a heading\n```\n###### Deep\n###### Deepest\n  ### Indented\n", nested, "nested");
+            Assert.Equal("## Already\nText\n", MarkdownHeadings.NestUnder("## Already\nText\n", 2), "deep enough: unchanged");
+            Assert.Equal("No headings at all.\r\n", MarkdownHeadings.NestUnder("No headings at all.\r\n", 2), "no headings: unchanged");
+            Assert.Equal("## T\r\n\r\nx\r\n", MarkdownHeadings.NestUnder("# T\r\n\r\nx\r\n", 2), "CR LF kept");
+            Assert.True(MarkdownHeadings.NestUnder(null, 2) == null, "null stays null");
+
+            // Scale: a file at the 32,000-character limit of 1,000 headings, in well under a second.
+            var big = new StringBuilder();
+            for (int i = 0; i < 1000; i++) big.Append("# H").Append(i).Append("\r\n").Append(new string('x', 25)).Append("\r\n");
+            var sw = Stopwatch.StartNew();
+            var outText = MarkdownHeadings.NestUnder(big.ToString(), 2);
+            sw.Stop();
+            Assert.True(outText.Split('\n').Count(l => l.StartsWith("## H", StringComparison.Ordinal)) == 1000, "every heading moved");
+            Assert.True(sw.ElapsedMilliseconds < 500, "fast: " + sw.ElapsedMilliseconds + " ms");
+        }
+
         // ── Writing ──────────────────────────────────────────────────────────
 
         public static void Save_CreatesKeepsLineEndings_AndRefusesAnOutsideEdit()

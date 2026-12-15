@@ -76,6 +76,33 @@ namespace Supervertaler.Core.Tests
             }
         }
 
+        /// <summary>214: the Default Revise Prompt's headings are "##", under the
+        /// request's # INSTRUCTIONS. The copy 213 wrote ("#") is replaced at the
+        /// next start; a translator's clone of it is not touched.</summary>
+        public static void Trados_DefaultRevisePrompt_213CopyReplaced_CloneKept()
+        {
+            using (var s = new Scene("Trados"))
+            {
+                new PromptLibrary().EnsureDefaultPrompts();   // the library as a first start leaves it
+                var dir = SupervertalerPaths.PromptLibraryDir;
+                var path = Path.Combine(dir, @"Revise\Default\Default Revise Prompt [Trados].md");
+                var clone = Path.Combine(dir, @"Revise\Mine.md");
+                Assert.True(File.Exists(path), "the built-in is written");
+                var old213 = "---\r\nname: Default Revise Prompt\r\napp: trados\r\ncategory: Revise/Default\r\ndefault: true\r\n---\r\n\r\n"
+                    + "# The change to make\r\n\r\n" + PromptLibrary.RevisePlaceholder + "\r\n\r\n# How to revise\r\n\r\n- x\r\n";
+                File.WriteAllText(path, old213);
+                File.WriteAllText(clone, old213.Replace("default: true", "default: false").Replace("Default Revise Prompt", "Mine"));
+
+                new PromptLibrary().EnsureDefaultPrompts();
+
+                var now = File.ReadAllText(path);
+                Assert.True(now.Contains("\n## The change to make") && now.Contains("\n## How to revise")
+                    && !now.Contains("\n# The change"), "213's copy is written again with ## headings");
+                Assert.True(File.ReadAllText(clone).Contains("\n# The change to make"), "the clone is left as the translator has it");
+                Assert.True(!PromptLibrary.IsOutdatedDefaultRevisePrompt(now), "and the new copy is not replaced again");
+            }
+        }
+
         public static void Trados_EnsureDefaults_StillWritesItsOwnBuiltIns()
         {
             using (var s = new Scene("Trados"))
