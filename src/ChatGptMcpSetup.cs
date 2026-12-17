@@ -449,25 +449,53 @@ namespace Supervertaler.Core
                 File.Copy(ConfigPath, backup, overwrite: true);
             }
 
-            var updated = RemoveOurBlock(existing, options.BlockName);
-            if (updated.Length > 0 && !updated.EndsWith("\n")) updated += "\n";
-
-            File.WriteAllText(ConfigPath, updated + BuildBlock(options), new UTF8Encoding(false));
+            File.WriteAllText(ConfigPath, RewriteConfig(existing, options), new UTF8Encoding(false));
             options.Say("Registered " + ServerExePath(options) + " in " + ConfigPath);
             return backup;
         }
 
         /// <summary>
-        /// Our block, exactly as it is written into the file. Pure, and public,
+        /// Settings inside our block that belong to the user, not to us, and so
+        /// survive a rewrite. Both limit which of the server's tools the client
+        /// offers; an organisation that restricts them would otherwise lose the
+        /// restriction silently every time someone pressed the setup button.
+        /// </summary>
+        private static readonly string[] UserKeys = { "disabled_tools", "enabled_tools" };
+
+        /// <summary>
+        /// The whole config file after adding or replacing our block: what
+        /// <see cref="WriteConfig"/> writes, without the file I/O. Pure and
+        /// public so a test can pin it, and so a product with its own download
+        /// code still edits the file through this one path.
+        ///
+        /// <para>Our block is rebuilt from scratch (which is also what drops a
+        /// stale <c>type = "stdio"</c> line), except for the user's
+        /// <see cref="UserKeys"/> lines, which are carried over exactly as
+        /// written, a value spanning several lines included.</para>
+        /// </summary>
+        public static string RewriteConfig(string existing, Options options)
+        {
+            var userLines = UserLinesInOurBlock(existing, options.BlockName);
+            var updated = RemoveOurBlock(existing, options.BlockName);
+            if (updated.Length > 0 && !updated.EndsWith("\n")) updated += "\n";
+            return updated + ComposeBlock(options, userLines);
+        }
+
+        /// <summary>
+        /// Our block, exactly as a first run writes it. Pure, and public,
         /// so a test can read it without a network, a download, or another
         /// application's configuration file.
         /// </summary>
-        public static string BuildBlock(Options options)
+        public static string BuildBlock(Options options) => ComposeBlock(options, null);
+
+        private static string ComposeBlock(Options options, IList<string> userLines)
         {
             var block = new StringBuilder();
             block.Append("\n").Append(options.BlockComment.TrimEnd('\n')).Append("\n");
             block.Append("[").Append(options.BlockName).Append("]\n");
-            block.Append("type = \"stdio\"\n");
+            // No `type = "stdio"`: Codex has no such key for a local server and
+            // warns that it ignores it. A local server is one with a command.
+            //
             // Single quotes make this a TOML literal string, so Windows
             // backslashes are taken exactly as written and need no escaping.
             block.Append("command = '").Append(ServerExePath(options)).Append("'\n");
@@ -492,7 +520,88 @@ namespace Supervertaler.Core
 
             block.Append("enabled = true\n");
             block.Append("startup_timeout_sec = 60\n");
+            if (userLines != null)
+                foreach (var line in userLines) block.Append(line).Append("\n");
             return block.ToString();
+        }
+
+        /// <summary>
+        /// The <see cref="UserKeys"/> lines in our block, verbatim. A value that
+        /// is an array spanning several lines comes with all of them, up to the
+        /// line that closes it. Uses the same block boundaries as
+        /// <see cref="RemoveOurBlock"/>, so nothing is both kept here and left
+        /// behind there. A key that appears twice (two copies of our block) is
+        /// taken once, since TOML refuses a duplicate key.
+        /// </summary>
+        private static List<string> UserLinesInOurBlock(string text, string blockName)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(text)) return result;
+
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            var seen = new HashSet<string>();
+            bool inOurs = false;
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var trimmed = lines[i].TrimStart();
+
+                if (trimmed.StartsWith("["))
+                {
+                    inOurs = trimmed.StartsWith("[" + blockName + "]");
+                    continue;
+                }
+                if (!inOurs) continue;
+
+                var key = UserKeys.FirstOrDefault(k => IsAssignmentOf(trimmed, k));
+                if (key == null) continue;
+
+                // Take the line, then its continuation lines while the array is open.
+                var taken = new List<string> { lines[i] };
+                int depth = BracketDepthChange(trimmed.Substring(trimmed.IndexOf('=') + 1));
+                while (depth > 0 && i + 1 < lines.Length
+                       && !lines[i + 1].TrimStart().StartsWith("["))
+                {
+                    i++;
+                    taken.Add(lines[i]);
+                    depth += BracketDepthChange(lines[i]);
+                }
+
+                if (seen.Add(key)) result.AddRange(taken);
+            }
+            return result;
+        }
+
+        /// <summary>True when <paramref name="line"/> (already left-trimmed) is <c>key = ...</c>.</summary>
+        private static bool IsAssignmentOf(string line, string key)
+        {
+            if (!line.StartsWith(key)) return false;
+            return line.Substring(key.Length).TrimStart().StartsWith("=");
+        }
+
+        /// <summary>
+        /// Opening minus closing square brackets in a piece of TOML, ignoring
+        /// those inside strings and after a comment.
+        /// </summary>
+        private static int BracketDepthChange(string s)
+        {
+            int depth = 0;
+            char quote = '\0';
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (quote != '\0')
+                {
+                    if (quote == '"' && c == '\\') i++;          // escape in a basic string
+                    else if (c == quote) quote = '\0';
+                    continue;
+                }
+                if (c == '#') break;
+                if (c == '"' || c == '\'') quote = c;
+                else if (c == '[') depth++;
+                else if (c == ']') depth--;
+            }
+            return depth;
         }
 
         /// <summary>
