@@ -162,7 +162,7 @@ namespace Supervertaler.Core.Tests
                 new[] { LlmModels.ProviderOpenAi, "gpt-6-luna" },
                 new[] { LlmModels.ProviderDeepSeek, "deepseek-v4-pro" },
                 new[] { LlmModels.ProviderGrok, "grok-4.3" },
-                new[] { LlmModels.ProviderMistral, "mistral-large-latest" },
+                new[] { LlmModels.ProviderMistral, "mistral-large" },
                 new[] { LlmModels.ProviderOpenRouter, "openai/gpt-6-luna" },
                 new[] { LlmModels.ProviderOpenRouter, "google/gemini-3.8-flash" },
                 new[] { LlmModels.ProviderCustomOpenAi, "qwen3-32b" },

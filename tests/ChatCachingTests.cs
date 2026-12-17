@@ -306,7 +306,7 @@ namespace Supervertaler.Core.Tests
                 new[] { LlmModels.ProviderOpenAi, "gpt-6-luna" },
                 new[] { LlmModels.ProviderDeepSeek, "deepseek-chat" },
                 new[] { LlmModels.ProviderGrok, "grok-4" },
-                new[] { LlmModels.ProviderMistral, "mistral-large-latest" },
+                new[] { LlmModels.ProviderMistral, "mistral-large" },
                 new[] { LlmModels.ProviderOpenRouter, "openai/gpt-6-luna" },
                 new[] { LlmModels.ProviderOpenRouter, "deepseek/deepseek-chat" },
                 // A custom endpoint serving anything but Claude: nothing would

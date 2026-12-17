@@ -203,6 +203,9 @@ namespace Supervertaler.Core
                 // December its costs show at twice the bill, an estimate that errs
                 // high, as Argon's did in November.
                 { "gemini-3.8-flash", (1.50m, 7.50m) },
+                // 3.6 Flash, which 3.5 Flash and 3 Flash Preview route to, doubles
+                // on 1 Jan 2027 as 3.8 Flash does (pricing page, checked 2026-12-17).
+                { "gemini-3.6-flash", (1.50m, 7.50m) },
                 { "gemini-3.5-flash-lite", (0.30m, 2.50m) },
                 { "gemini-3.1-pro-preview", (2.00m, 12.00m) },
                 // Argon's price from 1 Dec 2026, and Carbon's, which Argon routes

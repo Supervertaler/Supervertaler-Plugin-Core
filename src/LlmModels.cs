@@ -200,11 +200,15 @@ namespace Supervertaler.Core
             }
         };
 
+        // "mistral-large" is the alias Mistral's Large 4 page gives
+        // (docs.mistral.ai/models/mistral-large-4-0, checked 2026-12-17); the page
+        // no longer names "mistral-large-latest", so a saved one moves to it
+        // (RetiredModels). Small 4's page still lists "mistral-small-latest".
         public static readonly LlmModelInfo[] MistralModels =
         {
             new LlmModelInfo
             {
-                Id = "mistral-large-latest", DisplayName = "Mistral Large",
+                Id = "mistral-large", DisplayName = "Mistral Large",
                 Description = "Flagship – best quality, ideal for complex translation tasks",
                 Provider = LlmProvider.Mistral
             },
@@ -279,7 +283,7 @@ namespace Supervertaler.Core
         // on 2026-10-02, the GPT-6 ones on 2026-10-07, Gemini 4 Argon on 2026-10-29,
         // and every one again on 2026-12-12, when GPT-6.3 Astra, GPT-6.2 Sol,
         // Gemini 4 Carbon and DeepSeek V4.1 Flash came in and Qwen 3.8 27B (Free)
-        // left: OpenRouter no longer lists its free route.
+        // left: OpenRouter no longer lists its free route (WithdrawnModels).
         // Superseded entries (Claude Sonnet 5 and Opus 5, GPT-5.5, GPT-5.6, GPT-5.4
         // Mini, Gemini 3 Flash, Gemini 3.1 Pro)
         // left the list but not the price list, so anyone with one saved keeps it. Qwen 3.6 Plus (Free) left because OpenRouter withdrew it:
@@ -366,9 +370,12 @@ namespace Supervertaler.Core
                 Description = "DeepSeek flagship – strong multilingual, competitive pricing",
                 Provider = LlmProvider.OpenRouter
             },
+            // The unpinned route, which follows DeepSeek's newest V4.1 Flash
+            // (1214 on 2026-12-17), as the direct "deepseek-flash" does; the
+            // dated "-1017" route stays on the October model.
             new LlmModelInfo
             {
-                Id = "deepseek/deepseek-v4.1-flash-1017", DisplayName = "DeepSeek V4.1 Flash",
+                Id = "deepseek/deepseek-v4.1-flash", DisplayName = "DeepSeek V4.1 Flash",
                 Description = "DeepSeek fast – great for high-volume translation",
                 Provider = LlmProvider.OpenRouter
             }
@@ -400,13 +407,66 @@ namespace Supervertaler.Core
                 // 2026-12-12: shut down on 2026-12-11, with these as replacements.
                 ["gpt-5"] = "gpt-6.2-sol",
                 ["gpt-5-mini"] = "gpt-6.1-terra",
+                // OpenAI, same page, checked 2026-12-17: o4-mini shut down on
+                // 2026-10-23; the GPT-4.1 and GPT-4o models shut down on
+                // 2027-01-14. Moved now, ahead of that date (Michael, 2026-12-17),
+                // to OpenAI's named replacement.
+                ["o4-mini"] = "gpt-5.6-terra",
+                ["gpt-4.1"] = "gpt-6-luna",
+                ["gpt-4.1-mini"] = "gpt-6-luna",
+                ["gpt-4o"] = "gpt-6-luna",
+                ["gpt-4o-mini"] = "gpt-6-luna",
+                // Anthropic, platform.claude.com/docs/en/about-claude/model-deprecations,
+                // checked 2026-12-17: Sonnet 4.5 retired on 2026-11-30 (requests
+                // fail), Opus 4.5 retires on 2027-01-22; these are its named
+                // replacements. The dated and undated ids are the same model.
+                ["claude-sonnet-4-5"] = "claude-sonnet-5-5",
+                ["claude-sonnet-4-5-20250929"] = "claude-sonnet-5-5",
+                ["claude-opus-4-5"] = "claude-opus-5-5",
+                ["claude-opus-4-5-20251101"] = "claude-opus-5-5",
+                // Google, deprecations page, checked 2026-12-17: these already
+                // route to the model named, so the move only makes the setting
+                // say what answers.
+                ["gemini-3.5-flash"] = "gemini-3.6-flash",
+                ["gemini-3.7-flash"] = "gemini-3.8-flash",
+                ["gemini-3-flash-preview"] = "gemini-3.6-flash",
                 // DeepSeek, quick_start/pricing, checked 2026-12-12: "deepseek-v4-flash"
                 // is a legacy name for a retired model, still accepted for now.
                 ["deepseek-v4-flash"] = "deepseek-flash",
-                // OpenRouter withdrew the free route (api/v1/models, 2026-12-12);
-                // the same model is still there, paid ($0.06/$1.96).
-                ["qwen/qwen3.8-27b:free"] = "qwen/qwen3.8-27b",
+                // Mistral's Large 4 page names "mistral-large", not "-latest"
+                // (see MistralModels).
+                ["mistral-large-latest"] = "mistral-large",
             };
+
+        /// <summary>
+        /// Model ids the provider has withdrawn with nothing to move them to: a
+        /// request for one fails, and its error says why and that another model
+        /// must be chosen (<see cref="WithdrawnModelNotice"/>). Not moved on
+        /// silently: the nearest model costs money where this one was free
+        /// (Michael, 2026-12-17). Never for Ollama or a custom endpoint.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> WithdrawnModels =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                // OpenRouter no longer lists the free route (api/v1/models,
+                // 2026-12-12 and 2026-12-17). The paid route of the same model
+                // costs $0.45/$3.00 (2026-12-17).
+                ["qwen/qwen3.8-27b:free"] = "OpenRouter has withdrawn the free Qwen 3.8 27B model (qwen/qwen3.8-27b:free).",
+            };
+
+        /// <summary>
+        /// The sentence that explains a withdrawn model, followed by what to do;
+        /// null when the id is not withdrawn, or for Ollama or a custom endpoint.
+        /// Stateless.
+        /// </summary>
+        public static string WithdrawnModelNotice(string providerKey, string modelId)
+        {
+            if (string.IsNullOrEmpty(modelId)) return null;
+            if (providerKey == ProviderOllama || providerKey == ProviderCustomOpenAi) return null;
+            return WithdrawnModels.TryGetValue(modelId.Trim(), out var why)
+                ? why + " It is no longer available: choose another model in the AI settings."
+                : null;
+        }
 
         /// <summary>
         /// The id to send for a saved or requested model: its replacement when the

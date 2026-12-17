@@ -2201,9 +2201,16 @@ namespace Supervertaler.Core
         /// <summary>
         /// Enriches common API errors with user-friendly guidance.
         /// </summary>
-        private static string EnrichErrorMessage(string provider, int statusCode, string body, string model)
+        internal string EnrichErrorMessage(string provider, int statusCode, string body, string model)
         {
             var raw = $"{provider} API error {statusCode}: {TruncateError(body)}";
+
+            // A model the provider has withdrawn with no replacement
+            // (LlmModels.WithdrawnModels): whatever the provider answered, the
+            // cure is another model, so say that first.
+            var withdrawn = LlmModels.WithdrawnModelNotice(_provider, model);
+            if (withdrawn != null)
+                return withdrawn + "\n\n" + raw;
 
             // OpenAI 403 "model_not_found" – model not enabled in project
             if (statusCode == 403 && body != null &&
