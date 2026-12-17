@@ -426,8 +426,12 @@ namespace Supervertaler.Core
                 ["claude-opus-4-5-20251101"] = "claude-opus-5-5",
                 // Google, deprecations page, checked 2026-12-17: these already
                 // route to the model named, so the move only makes the setting
-                // say what answers.
-                ["gemini-3.5-flash"] = "gemini-3.6-flash",
+                // say what answers. Not 3.5 Flash, which Google routes to 3.6
+                // Flash too (Michael, 2026-12-17): 3.5 is sent thinking level
+                // "minimal" (LlmClient.GeminiThinkingLevelFor), 3.6 has none
+                // checked, so moving it would think at Google's default and
+                // bill for it. Sent as 3.5, it keeps "minimal". 3 Flash Preview
+                // has no level either way, so its move costs nothing.
                 ["gemini-3.7-flash"] = "gemini-3.8-flash",
                 ["gemini-3-flash-preview"] = "gemini-3.6-flash",
                 // DeepSeek, quick_start/pricing, checked 2026-12-12: "deepseek-v4-flash"

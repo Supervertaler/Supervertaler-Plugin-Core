@@ -27,7 +27,6 @@ namespace Supervertaler.Core.Tests
                 Assert.Equal("claude-sonnet-5-5", LlmModels.CurrentModelId(LlmModels.ProviderClaude, id), id);
             foreach (var id in new[] { "claude-opus-4-5", "claude-opus-4-5-20251101" })
                 Assert.Equal("claude-opus-5-5", LlmModels.CurrentModelId(LlmModels.ProviderClaude, id), id);
-            Assert.Equal("gemini-3.6-flash", LlmModels.CurrentModelId(LlmModels.ProviderGemini, "gemini-3.5-flash"), "3.5 Flash");
             Assert.Equal("gemini-3.8-flash", LlmModels.CurrentModelId(LlmModels.ProviderGemini, "gemini-3.7-flash"), "3.7 Flash");
             Assert.Equal("gemini-3.6-flash", LlmModels.CurrentModelId(LlmModels.ProviderGemini, "gemini-3-flash-preview"), "3 Flash Preview");
             Assert.Equal("mistral-large", LlmModels.CurrentModelId(LlmModels.ProviderMistral, "mistral-large-latest"), "Mistral Large alias");
@@ -82,6 +81,23 @@ namespace Supervertaler.Core.Tests
             foreach (var id in new[] { "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-carbon", "gpt-6.2-sol", "gpt-6.1-terra",
                 "gpt-6-luna", "gpt-5.6-terra", "claude-sonnet-5-5", "claude-opus-5-5", "gemini-3.6-flash" })
                 Assert.True(TokenEstimator.HasPricing(id), id + " is costed");
+        }
+
+        public static void Gemini35Flash_StaysWithItsThinkingLevel()
+        {
+            // Michael, 2026-12-17: Google routes 3.5 Flash to 3.6 Flash, but
+            // moving the setting there lost the "minimal" level 3.5 is sent.
+            Assert.Equal("gemini-3.5-flash", LlmModels.CurrentModelId(LlmModels.ProviderGemini, "gemini-3.5-flash"), "3.5 Flash is not moved");
+            Assert.True(!LlmModels.RetiredModels.ContainsKey("google/gemini-3.5-flash"), "nor on OpenRouter");
+            using (var client = new LlmClient(LlmModels.ProviderGemini, "gemini-3.5-flash", "test-key"))
+                Assert.Equal("gemini-3.5-flash", client.Model, "the client keeps it");
+            Assert.Equal("minimal", LlmClient.GeminiThinkingLevelFor("gemini-3.5-flash"), "and it is sent minimal");
+            // Google bills it as 3.6 Flash, which it routes to.
+            Assert.True(PricingTable.TryGet("gemini-3.5-flash", out var p35) && PricingTable.TryGet("gemini-3.6-flash", out var p36)
+                && p35 == p36, "3.5 Flash is costed at 3.6 Flash's rates");
+            // 3 Flash Preview is still moved: it is sent no level either way.
+            Assert.Equal(null, LlmClient.GeminiThinkingLevelFor("gemini-3-flash-preview"), "3 Flash Preview had no level");
+            Assert.Equal(null, LlmClient.GeminiThinkingLevelFor("gemini-3.6-flash"), "and 3.6 Flash has none");
         }
 
         public static void TheFreeQwen_IsNotMovedToThePaidOne()
