@@ -84,7 +84,7 @@ namespace Supervertaler.Core
                     {
                         body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                         if (!response.IsSuccessStatusCode)
-                            throw new HttpRequestException(DescribeFailure((int)response.StatusCode, body));
+                            throw new LlmApiException(DescribeFailure(providerKey, (int)response.StatusCode, body, apiKey));
                     }
                 }
                 catch (TaskCanceledException) when (!ct.IsCancellationRequested)
@@ -155,23 +155,17 @@ namespace Supervertaler.Core
             req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + (apiKey ?? ""));
         }
 
-        private static string DescribeFailure(int status, string body)
+        /// <summary>
+        /// A refused request for the model list, in the same words as any other
+        /// refused request (<see cref="ProviderErrorMessage"/>). A 404 here means
+        /// the address has no model list, not that a model is missing.
+        /// </summary>
+        internal static ProviderError DescribeFailure(string providerKey, int status, string body, string apiKey)
         {
-            var snippet = "";
-            try
-            {
-                var m = Regex.Match(body ?? "", @"""message""\s*:\s*""((?:[^""\\]|\\.)*)""");
-                if (m.Success) snippet = ": " + m.Groups[1].Value;
-            }
-            catch { }
-            switch (status)
-            {
-                case 401: return "The API key was refused (401)" + snippet;
-                case 403: return "Access denied (403)" + snippet;
-                case 404: return "No model list at that address (404)" + snippet;
-                case 429: return "Rate limited (429) - try again in a moment";
-                default: return "HTTP " + status + snippet;
-            }
+            var error = ProviderErrorMessage.Explain(providerKey, status, body, null, null, null, apiKey);
+            if (status == 404 && error.Kind == ProviderErrorKind.ModelNotFound)
+                error.Message = "There is no model list at that address. Check the base URL under Settings > AI Settings.";
+            return error;
         }
 
         // ─── Parsing: one DTO per list shape ────────────────────────────────────────

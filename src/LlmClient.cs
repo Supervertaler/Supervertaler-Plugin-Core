@@ -314,6 +314,11 @@ namespace Supervertaler.Core
 
                 return result;
             }
+            catch (HttpRequestException ex) when (!(ex is LlmApiException) && NoReplyError(ex) is LlmApiException noReply)
+            {
+                errorMsg = noReply.Message;
+                throw noReply;
+            }
             catch (Exception ex)
             {
                 errorMsg = ex.Message;
@@ -417,6 +422,11 @@ namespace Supervertaler.Core
                 }
 
                 return result;
+            }
+            catch (HttpRequestException ex) when (!(ex is LlmApiException) && NoReplyError(ex) is LlmApiException noReply)
+            {
+                errorMsg = noReply.Message;
+                throw noReply;
             }
             catch (Exception ex)
             {
@@ -855,20 +865,22 @@ namespace Supervertaler.Core
             }
 
             if (!reply.Ok)
-                throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), reply.Status, reply.Body, _model));
+                throw ApiError(OpenAiProviderLabel(), reply.Status, reply.Body, null, reply.RequestId, reply.RetryAfter);
 
             var body = reply.Body;
             LastUsage = ExtractOpenAiUsage(body, AsksForLongCache(enablePromptCaching, longCache));
             LastFinishReason = ExtractJsonString(body, "finish_reason");
             if (local)
                 EnsureWholePromptRead(OpenAiProviderLabel(), TokenEstimator.EstimateInputTokens(prompt, systemPrompt), LastUsage);
-            return ExtractOpenAiContent(body);
+            return OpenAiText(body);
         }
 
         private struct OpenAiReply
         {
             public int Status;
             public string Body;
+            public string RequestId;
+            public string RetryAfter;
             public bool Ok => Status >= 200 && Status < 300;
         }
 
@@ -894,7 +906,9 @@ namespace Supervertaler.Core
                             return new OpenAiReply
                             {
                                 Status = (int)response.StatusCode,
-                                Body = await response.Content.ReadAsStringAsync()
+                                Body = await response.Content.ReadAsStringAsync(),
+                                RequestId = Header(response, "x-request-id") ?? Header(response, "request-id"),
+                                RetryAfter = Header(response, "retry-after")
                             };
                     }
                     catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
@@ -931,7 +945,7 @@ namespace Supervertaler.Core
                     {
                         // Error replies are small JSON objects, not streams.
                         var body = await response.Content.ReadAsStringAsync();
-                        throw new HttpRequestException(EnrichErrorMessage("Claude", (int)response.StatusCode, body, _model));
+                        throw ApiError("Claude", (int)response.StatusCode, body, response);
                     }
 
                     // On .NET Framework the token handed to SendAsync stops covering
@@ -1143,11 +1157,11 @@ namespace Supervertaler.Core
                     var body = await response.Content.ReadAsStringAsync();
 
                     if (!response.IsSuccessStatusCode)
-                        throw new HttpRequestException(EnrichErrorMessage("Gemini", (int)response.StatusCode, body, _model));
+                        throw ApiError("Gemini", (int)response.StatusCode, body, response);
 
                     LastUsage = ExtractGeminiUsage(body);
                     LastFinishReason = ExtractJsonString(body, "finishReason");
-                    return ExtractGeminiContent(body);
+                    return GeminiText(body);
                 }
             }
         }
@@ -1220,7 +1234,7 @@ namespace Supervertaler.Core
                     }
 
                     if (!response.IsSuccessStatusCode)
-                        throw new HttpRequestException(EnrichErrorMessage("Ollama", (int)response.StatusCode, body, _model));
+                        throw ApiError("Ollama", (int)response.StatusCode, body, response);
 
                     LastUsage = ExtractOllamaUsage(body);
                     LastFinishReason = ExtractJsonString(body, "done_reason");
@@ -1229,7 +1243,7 @@ namespace Supervertaler.Core
                     // Only once it has worked: a size that failed must not become
                     // the size every later request asks for.
                     RememberOllamaContext(endpoint, _model, numCtx);
-                    return ExtractOllamaContent(body);
+                    return OllamaText(body);
                 }
             }
         }
@@ -1248,22 +1262,23 @@ namespace Supervertaler.Core
                     var body = await response.Content.ReadAsStringAsync();
 
                     if (!response.IsSuccessStatusCode)
-                        return $"Ollama returned status {(int)response.StatusCode}";
+                        return ProviderErrorMessage.Explain("Ollama", (int)response.StatusCode, body, _model).Text;
 
                     // Check if the selected model is available
                     if (!body.Contains(_model))
-                        return $"Ollama is running but model '{_model}' is not installed. Run: ollama pull {_model}";
+                        return ProviderErrorMessage.Explain("Ollama", 404,
+                            "{\"error\":\"model '" + _model + "' not found\"}", _model).Message;
 
                     return null; // success
                 }
             }
-            catch (TaskCanceledException)
+            catch (TaskCanceledException ex)
             {
-                return $"Could not connect to Ollama at {endpoint} (timeout)";
+                return ProviderErrorMessage.ExplainNoReply("Ollama", ex, endpoint, _model).Text;
             }
             catch (HttpRequestException ex)
             {
-                return $"Could not connect to Ollama at {endpoint}: {ex.Message}";
+                return ProviderErrorMessage.ExplainNoReply("Ollama", ex, endpoint, _model).Text;
             }
         }
 
@@ -1372,7 +1387,7 @@ namespace Supervertaler.Core
             }
 
             if (!reply.Ok)
-                throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), reply.Status, reply.Body, _model));
+                throw ApiError(OpenAiProviderLabel(), reply.Status, reply.Body, null, reply.RequestId, reply.RetryAfter);
 
             // Recorded as the single-prompt path records it. Until 205 the
             // chat left both unset, so the Reports tab priced a chat turn
@@ -1383,7 +1398,7 @@ namespace Supervertaler.Core
             if (local)
                 EnsureWholePromptRead(OpenAiProviderLabel(),
                     TokenEstimator.EstimateInputTokens(messages, systemPrompt), LastUsage);
-            return ExtractOpenAiContent(body);
+            return OpenAiText(body);
         }
 
         /// <summary>
@@ -1525,11 +1540,11 @@ namespace Supervertaler.Core
                     var body = await response.Content.ReadAsStringAsync();
 
                     if (!response.IsSuccessStatusCode)
-                        throw new HttpRequestException(EnrichErrorMessage("Gemini", (int)response.StatusCode, body, _model));
+                        throw ApiError("Gemini", (int)response.StatusCode, body, response);
 
                     LastUsage = ExtractGeminiUsage(body);
                     LastFinishReason = ExtractJsonString(body, "finishReason");
-                    return ExtractGeminiContent(body);
+                    return GeminiText(body);
                 }
             }
         }
@@ -1943,10 +1958,10 @@ namespace Supervertaler.Core
 
                     case "error":
                         {
-                            var em = Regex.Match(payload,
-                                @"""message""\s*:\s*""((?:[^""\\]|\\.)*)""", RegexOptions.Singleline);
-                            throw new InvalidOperationException("Claude returned an error: "
-                                + (em.Success ? UnescapeJson(em.Groups[1].Value) : payload));
+                            // Mid-stream, after a 200: "overloaded_error" most often.
+                            var streamed = ProviderErrorMessage.Explain("Claude", 200, payload);
+                            LogProviderError(streamed);
+                            throw new LlmApiException(streamed);
                         }
 
                     default:
@@ -2199,50 +2214,120 @@ namespace Supervertaler.Core
         }
 
         /// <summary>
-        /// Enriches common API errors with user-friendly guidance.
+        /// A failed request in plain words: what <see cref="ProviderErrorMessage.Explain"/>
+        /// says, then a details line. Kept under this name for its callers; the
+        /// text is the Message of what <see cref="ApiError"/> throws.
         /// </summary>
         internal string EnrichErrorMessage(string provider, int statusCode, string body, string model)
         {
-            var raw = $"{provider} API error {statusCode}: {TruncateError(body)}";
+            return BuildApiError(provider, statusCode, body, model, null, null).Message;
+        }
+
+        private LlmApiException BuildApiError(string provider, int statusCode, string body, string model,
+            string requestId, string retryAfter)
+        {
+            var error = ProviderErrorMessage.Explain(provider, statusCode, body, model, requestId, retryAfter, _apiKey);
 
             // A model the provider has withdrawn with no replacement
             // (LlmModels.WithdrawnModels): whatever the provider answered, the
-            // cure is another model, so say that first.
+            // cure is another model, so say that first, then what it said.
             var withdrawn = LlmModels.WithdrawnModelNotice(_provider, model);
             if (withdrawn != null)
-                return withdrawn + "\n\n" + raw;
+                return new LlmApiException(
+                    withdrawn
+                    + (error.ProviderMessage != null ? "\n\n" + provider + " said: \u201C" + error.ProviderMessage + "\u201D" : "")
+                    + "\n\nDetails: " + error.Details,
+                    error);
 
-            // OpenAI 403 "model_not_found" – model not enabled in project
-            if (statusCode == 403 && body != null &&
-                (body.Contains("model_not_found") || body.Contains("does not have access to model")))
+            return new LlmApiException(error);
+        }
+
+        /// <summary>
+        /// The exception for a provider's refusal, with the request id and the
+        /// wait the response headers give, and a line in the host's log.
+        /// </summary>
+        private LlmApiException ApiError(string provider, int statusCode, string body,
+            HttpResponseMessage response = null, string requestId = null, string retryAfter = null)
+        {
+            if (response != null)
             {
-                return raw + $"\n\nThe model \"{model}\" is not enabled in your OpenAI project. " +
-                       "To fix this, go to platform.openai.com \u2192 Settings \u2192 your project \u2192 Model access, " +
-                       "and enable the model.";
+                requestId = Header(response, "request-id") ?? Header(response, "x-request-id");
+                retryAfter = Header(response, "retry-after");
             }
+            var failure = BuildApiError(provider, statusCode, body, _model, requestId, retryAfter);
+            LogProviderError(failure.Error);
+            return failure;
+        }
 
-            // 401 Unauthorized – invalid or missing API key
-            if (statusCode == 401)
+        private static void LogProviderError(ProviderError error)
+        {
+            try { ProviderErrorMessage.Log?.Invoke(error.LogLine); }
+            catch { /* a log that fails must not replace the error being reported */ }
+        }
+
+        private static string Header(HttpResponseMessage response, string name)
+        {
+            try
             {
-                return raw + $"\n\nYour {provider} API key appears to be invalid or expired. " +
-                       "Check Settings \u2192 AI Settings to verify your API key.";
+                if (response.Headers.TryGetValues(name, out var values))
+                    foreach (var value in values)
+                        if (!string.IsNullOrWhiteSpace(value)) return value;
             }
+            catch { }
+            return null;
+        }
 
-            // 429 Rate limit
-            if (statusCode == 429)
-            {
-                return raw + "\n\nYou have hit the API rate limit. Wait a moment and try again, " +
-                       "or check your usage limits on your provider's dashboard.";
-            }
+        /// <summary>The label this client's provider goes by in an error.</summary>
+        private string ProviderLabel()
+        {
+            if (_provider == LlmModels.ProviderClaude) return "Claude";
+            if (_provider == LlmModels.ProviderGemini) return "Gemini";
+            if (_provider == LlmModels.ProviderOllama) return "Ollama";
+            return OpenAiProviderLabel();
+        }
 
-            // 402 / insufficient funds
-            if (statusCode == 402 || (body != null && body.Contains("insufficient_quota")))
-            {
-                return raw + $"\n\nYour {provider} account has insufficient credit. " +
-                       "Add funds on your provider's billing page.";
-            }
+        /// <summary>
+        /// A request that got no reply at all (no network, nothing listening at a
+        /// local address), as the same kind of exception a refusal is. Null for an
+        /// HttpRequestException that is not a connection failure.
+        /// </summary>
+        private LlmApiException NoReplyError(HttpRequestException failure)
+        {
+            var connection = false;
+            for (Exception e = failure.InnerException; e != null; e = e.InnerException)
+                if (e is System.Net.WebException || e is System.Net.Sockets.SocketException || e is System.IO.IOException)
+                { connection = true; break; }
+            if (!connection) return null;
 
-            return raw;
+            string endpoint = null;
+            if (_provider == LlmModels.ProviderOllama) endpoint = _baseUrl ?? "http://localhost:11434";
+            else if (_provider == LlmModels.ProviderCustomOpenAi) endpoint = _baseUrl;
+            var error = ProviderErrorMessage.ExplainNoReply(ProviderLabel(), failure, endpoint, _model);
+            LogProviderError(error);
+            return new LlmApiException(error, failure);
+        }
+
+        // A successful status with an error or a safety block where the reply
+        // should be: explained like any other refusal.
+        private string OpenAiText(string body)
+        {
+            try { return ExtractOpenAiContent(body); }
+            catch (InvalidOperationException) when (ProviderErrorMessage.IsErrorReply(body))
+            { throw ApiError(OpenAiProviderLabel(), 200, body); }
+        }
+
+        private string GeminiText(string body)
+        {
+            try { return ExtractGeminiContent(body); }
+            catch (InvalidOperationException) when (ProviderErrorMessage.IsErrorReply(body))
+            { throw ApiError("Gemini", 200, body); }
+        }
+
+        private string OllamaText(string body)
+        {
+            try { return ExtractOllamaContent(body); }
+            catch (InvalidOperationException) when (ProviderErrorMessage.IsErrorReply(body))
+            { throw ApiError("Ollama", 200, body); }
         }
 
         private static bool IsReasoningModel(string model)
@@ -2621,6 +2706,11 @@ namespace Supervertaler.Core
                 }
                 return result;
             }
+            catch (HttpRequestException ex) when (!(ex is LlmApiException) && NoReplyError(ex) is LlmApiException noReply)
+            {
+                errorMsg = noReply.Message;
+                throw noReply;
+            }
             catch (Exception ex)
             {
                 errorMsg = ex.Message;
@@ -2672,7 +2762,7 @@ namespace Supervertaler.Core
                         var body = await response.Content.ReadAsStringAsync();
 
                         if (!response.IsSuccessStatusCode)
-                            throw new HttpRequestException(EnrichErrorMessage("Claude", (int)response.StatusCode, body, _model));
+                            throw ApiError("Claude", (int)response.StatusCode, body, response);
                         return body;
                     }
                 }
@@ -3040,7 +3130,7 @@ namespace Supervertaler.Core
                                     round--;
                                     continue;
                                 }
-                                throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), (int)response.StatusCode, body, _model));
+                                throw ApiError(OpenAiProviderLabel(), (int)response.StatusCode, body, response);
                             }
                         }
                     }
@@ -3110,7 +3200,7 @@ namespace Supervertaler.Core
                 }
 
                 // Final response – extract text
-                return ExtractOpenAiContent(body);
+                return OpenAiText(body);
             }
 
             throw new InvalidOperationException("Tool use loop exceeded maximum rounds.");
@@ -3256,7 +3346,7 @@ namespace Supervertaler.Core
                         var response = await Http.SendAsync(request, cts.Token);
                         var body = await response.Content.ReadAsStringAsync();
                         if (!response.IsSuccessStatusCode)
-                            throw new HttpRequestException(EnrichErrorMessage(OpenAiProviderLabel(), (int)response.StatusCode, body, _model));
+                            throw ApiError(OpenAiProviderLabel(), (int)response.StatusCode, body, response);
                         return body;
                     }
                 }
@@ -3630,7 +3720,7 @@ namespace Supervertaler.Core
                         body = await response.Content.ReadAsStringAsync();
 
                         if (!response.IsSuccessStatusCode)
-                            throw new HttpRequestException(EnrichErrorMessage("Gemini", (int)response.StatusCode, body, _model));
+                            throw ApiError("Gemini", (int)response.StatusCode, body, response);
                     }
                 }
 
@@ -3673,7 +3763,7 @@ namespace Supervertaler.Core
                 }
 
                 // No function calls – extract final text
-                return ExtractGeminiContent(body);
+                return GeminiText(body);
             }
 
             throw new InvalidOperationException("Tool use loop exceeded maximum rounds.");
