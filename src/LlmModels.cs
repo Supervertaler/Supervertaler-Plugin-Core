@@ -88,11 +88,9 @@ namespace Supervertaler.Core
         // custom model ID field and still works - and is still costed. A model
         // OpenAI has shut down is moved on instead (RetiredModels).
         //
-        // They differ in how the tool-using chat can reach them on
-        // /v1/chat/completions (see LlmClient): 6.3 Astra and 6.2 Sol take tools
-        // as they are (their model pages list function calling on Chat
-        // Completions with no condition, and refuse reasoning effort "none"),
-        // Luna only with reasoning_effort "none".
+        // They differ in how the tool-using chat can reach them (see LlmClient):
+        // 6.3 Astra and 6.2 Sol only on /v1/responses, Luna on
+        // /v1/chat/completions with reasoning_effort "none".
         public static readonly LlmModelInfo[] OpenAiModels =
         {
             new LlmModelInfo

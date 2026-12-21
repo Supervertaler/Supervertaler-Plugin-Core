@@ -120,7 +120,7 @@ namespace Supervertaler.Core.Tests
 
         public static void ToolRules_MatchWhatEachModelAccepts()
         {
-            // Takes tools as they are: no opt-out, no fallback.
+            // Not sent as plain chat through another provider, and never sent "none".
             foreach (var id in new[] { "gpt-6-astra", "openai/gpt-6-astra", "gpt-6.3-astra", "openai/gpt-6.3-astra", "gpt-6.2-astra",
                 "gpt-6.2-sol", "openai/gpt-6.2-sol", "openai/gpt-6.2-sol-pro", "claude-opus-5-5" })
             {
@@ -139,6 +139,16 @@ namespace Supervertaler.Core.Tests
                 Assert.True(LlmClient.RefusesToolsOnChatCompletions(id), id + " takes no tools on Chat Completions (Responses API for OpenAI direct, plain chat elsewhere)");
                 Assert.True(!LlmClient.RequiresReasoningEffortNoneWithTools(id), id + " is never sent reasoning_effort none");
             }
+            // On OpenAI direct: tools only on /v1/responses.
+            foreach (var id in new[] { "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "GPT-6.3-Astra", "gpt-6.4-sol" })
+                Assert.True(LlmClient.NeedsResponsesForTools(id), id + " sends its tools to /v1/responses");
+            foreach (var id in new[] { "gpt-6-luna", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.5", "gpt-4.1", "o4-mini", "", null })
+                Assert.True(!LlmClient.NeedsResponsesForTools(id), (id ?? "null") + " stays on Chat Completions");
+            // Every OpenAI model on the list has a way to use tools: the Responses
+            // API, or effort "none". A new entry with neither fails on every chat.
+            foreach (var m in LlmModels.OpenAiModels)
+                Assert.True(LlmClient.NeedsResponsesForTools(m.Id) != LlmClient.RequiresReasoningEffortNoneWithTools(m.Id),
+                    m.Id + " has exactly one way to use tools");
             Assert.True(!LlmClient.RefusesToolsOnChatCompletions(null), "no model, no change");
             Assert.True(!LlmClient.RequiresReasoningEffortNoneWithTools(null), "no model, no change");
         }

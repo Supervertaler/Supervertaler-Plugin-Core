@@ -2400,9 +2400,9 @@ namespace Supervertaler.Core
         ///
         /// GPT-6 Luna and GPT-6 Sol have the same rule, in OpenAI's words:
         /// "Chat Completions supports function calling only with reasoning_effort
-        /// set to none" (model pages, checked 2026-10-07). GPT-6 Astra takes tools
-        /// with reasoning and refuses "none", so it must not match; nor must
-        /// GPT-6.1 Sol, which refuses both (see RefusesToolsOnChatCompletions).
+        /// set to none" (model pages, checked 2026-10-07 and 2026-12-21). GPT-6 Astra
+        /// and the GPT-6.x models refuse "none", so they must not match; see
+        /// NeedsResponsesForTools.
         /// "gpt-6-sol" does not occur in "gpt-6.1-sol".
         /// </summary>
         internal static bool RequiresReasoningEffortNoneWithTools(string model)
@@ -2421,22 +2421,39 @@ namespace Supervertaler.Core
         /// plain chat - it answers from the context in its prompt instead of
         /// looking things up - rather than failing on every message.
         ///
-        /// Only 6.1 Sol and 6.1 Terra: the other GPT-6 models take tools here, Astra
-        /// as they are and Luna and GPT-6 Sol with reasoning_effort "none" (OpenAI's
-        /// model pages, checked 2026-10-07). 6.1 Terra's page says "Tool calling
+        /// Only 6.1 Sol and 6.1 Terra. 6.1 Terra's page says "Tool calling
         /// requires the Responses API" (checked 2026-12-12), so it is treated like
         /// 6.1 Sol; it is not on the short list, but a saved GPT-5 Mini moves to it
-        /// (LlmModels.RetiredModels). GPT-6.2 Sol and 6.3 Astra list function
-        /// calling on Chat Completions with no condition, like Astra. Substring match, so the OpenRouter ids
+        /// (LlmModels.RetiredModels). Substring match, so the OpenRouter ids
         /// ("openai/gpt-6.1-sol", "openai/gpt-6.1-sol-pro") are covered as well.
-        /// Through OpenAI direct its tool chat runs on /v1/responses instead
-        /// (CallOpenAiResponsesWithToolsAsync, from 18/19.20.201).
+        /// This decides what happens through a provider other than OpenAI;
+        /// for OpenAI direct see NeedsResponsesForTools, which covers more models.
         /// </summary>
         internal static bool RefusesToolsOnChatCompletions(string model)
         {
             if (string.IsNullOrEmpty(model)) return false;
             var lower = model.ToLowerInvariant();
             return lower.Contains("gpt-6.1-sol") || lower.Contains("gpt-6.1-terra");
+        }
+
+        /// <summary>
+        /// True when a tool-using chat with this model, on OpenAI's own API, has
+        /// to go to /v1/responses (CallOpenAiResponsesWithToolsAsync). GPT-6 Astra
+        /// and every GPT-6.x: OpenAI's changelog says of 6.2 (17 Nov 2026) "Tool
+        /// calling requires the Responses API", its function-calling guide the same
+        /// of GPT-6 Astra and 6.1 Sol. 6.3 Astra's page lists function calling
+        /// with no condition, but on 21 Dec 2026 the API refused it on Chat
+        /// Completions: "function tools conflict with the default
+        /// 'reasoning_effort'". None of them takes the effort "none" that lets
+        /// GPT-6 Luna and GPT-6 Sol stay there. "gpt-6." is matched as a family so
+        /// the next 6.x is not refused on every message; the Responses API takes
+        /// tools for all of them.
+        /// </summary>
+        internal static bool NeedsResponsesForTools(string model)
+        {
+            if (string.IsNullOrEmpty(model)) return false;
+            var lower = model.ToLowerInvariant();
+            return lower.Contains("gpt-6.") || lower.Contains("gpt-6-astra");
         }
 
         // ─── Servers on the translator's own machine ─────────────────
@@ -2650,13 +2667,13 @@ namespace Supervertaler.Core
                 return await SendChatAsync(messages, systemPrompt, maxTokens, cancellationToken, feature, promptName,
                     enablePromptCaching, stableSystemPromptLength, longCache);
 
-            // GPT-6.1 Sol takes tools only on the Responses API, which this client
-            // calls for OpenAI direct (CallOpenAiResponsesWithToolsAsync). Through
-            // any other provider it refuses tools, so the chat goes out as plain
-            // chat. The caller's prompt was written for a chat with tools and may
+            // GPT-6 Astra and the GPT-6.x models take tools only on the Responses
+            // API, which this client calls for OpenAI direct
+            // (CallOpenAiResponsesWithToolsAsync). Through any other provider
+            // GPT-6.1 refuses tools, so that chat goes out as plain chat. The caller's prompt was written for a chat with tools and may
             // say so; told nothing, a model asked about something only a tool could
             // fetch can answer as if it had fetched it.
-            bool viaResponses = _provider == LlmModels.ProviderOpenAi && RefusesToolsOnChatCompletions(_model);
+            bool viaResponses = _provider == LlmModels.ProviderOpenAi && NeedsResponsesForTools(_model);
             if (RefusesToolsOnChatCompletions(_model) && !viaResponses)
             {
                 var noTools = "No tools are available in this conversation, whatever the instructions above say. "
@@ -3300,9 +3317,8 @@ namespace Supervertaler.Core
         // ─── OpenAI Responses API Tool Use ───────────────────────────
 
         /// <summary>
-        /// The tool loop on /v1/responses, for a model that takes tools only there:
-        /// GPT-6.1 Sol, in OpenAI's words "Use the Responses API for tool calling.
-        /// Chat Completions is supported without tool calling." OpenAI direct
+        /// The tool loop on /v1/responses, for a model that takes tools only there
+        /// (NeedsResponsesForTools). OpenAI direct
         /// only; every other model and provider keeps Chat Completions (Michael,
         /// 19 Oct 2026).
         ///

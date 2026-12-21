@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Supervertaler.Core.Models;
@@ -8,8 +11,8 @@ using Supervertaler.Core.Models;
 namespace Supervertaler.Core.Tests
 {
     /// <summary>
-    /// The tool-using chat on OpenAI's Responses API, for GPT-6.1 Sol, which
-    /// takes tools nowhere else (18/19.20.201). Run on replies shaped as the API
+    /// The tool-using chat on OpenAI's Responses API, for GPT-6 Astra and the
+    /// GPT-6.x models, which take tools nowhere else (LlmClient.NeedsResponsesForTools). Run on replies shaped as the API
     /// reference gives them (checked 2026-10-19): what goes out, what is read,
     /// and what goes back with the tool results.
     /// </summary>
@@ -204,6 +207,58 @@ namespace Supervertaler.Core.Tests
                 Assert.True(ex.Message.Contains("maximum rounds") && server.Requests.Count == 5 && ran == 5,
                     "five rounds, then it stops: " + server.Requests.Count + " requests, " + ran + " tool runs");
             }
+        }
+
+        /// <summary>Answers every request on the spot and keeps where it was going.</summary>
+        private sealed class Recorder : HttpMessageHandler
+        {
+            public string Url, Body;
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                Url = request.RequestUri.AbsoluteUri;
+                Body = await request.Content.ReadAsStringAsync();
+                var reply = Url.EndsWith("/responses", StringComparison.Ordinal)
+                    ? Reply("completed", Message("ok"), 10, 0, 5)
+                    : "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply) };
+            }
+        }
+
+        /// <summary>
+        /// Where a tool-using chat really goes, through SendChatWithToolsAsync. On
+        /// 21 Dec 2026 6.2 Sol and 6.3 Astra still went to Chat Completions, which
+        /// refused every message.
+        /// </summary>
+        public static void ToolChat_GoesWhereTheModelTakesTools()
+        {
+            var http = typeof(LlmClient).GetField("Http", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            var handler = typeof(HttpMessageInvoker).GetField("handler", BindingFlags.NonPublic | BindingFlags.Instance);
+            var real = handler.GetValue(http);
+            var recorder = new Recorder();
+            handler.SetValue(http, recorder);
+            try
+            {
+                Action<string, string, string, bool, bool> goes = (provider, model, url, tools, none) =>
+                {
+                    var text = new LlmClient(provider, model, "test-key").SendChatWithToolsAsync(
+                        Conversation(), "You are a translator's assistant.", ChatTools, (n, a) => "").GetAwaiter().GetResult();
+                    var what = provider + " " + model;
+                    Assert.Equal("ok", text, what + ": the answer");
+                    Assert.Equal(url, recorder.Url, what + ": the address");
+                    Assert.True(recorder.Body.Contains("\"tools\":[") == tools, what + ": tools sent = " + tools);
+                    Assert.True(recorder.Body.Contains("\"reasoning_effort\":\"none\"") == none, what + ": effort none = " + none);
+                };
+                const string responses = "https://api.openai.com/v1/responses";
+                const string chat = "https://api.openai.com/v1/chat/completions";
+                const string router = "https://openrouter.ai/api/v1/chat/completions";
+                foreach (var m in new[] { "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol" })
+                    goes(LlmModels.ProviderOpenAi, m, responses, true, false);
+                goes(LlmModels.ProviderOpenAi, "gpt-6-luna", chat, true, true);
+                goes(LlmModels.ProviderOpenAi, "gpt-5.5", chat, true, false);
+                goes(LlmModels.ProviderOpenRouter, "openai/gpt-6.2-sol", router, true, false);
+                goes(LlmModels.ProviderOpenRouter, "openai/gpt-6.1-sol", router, false, false);
+            }
+            finally { handler.SetValue(http, real); }
         }
 
         public static void Temperature_OnlyWhenTheModelTakesIt()
