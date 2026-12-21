@@ -24,9 +24,9 @@ namespace Supervertaler.Core.Tests
             foreach (var id in new[] { "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini" })
                 Assert.Equal("gpt-6-luna", LlmModels.CurrentModelId(LlmModels.ProviderOpenAi, id), id);
             foreach (var id in new[] { "claude-sonnet-4-5", "claude-sonnet-4-5-20250929" })
-                Assert.Equal("claude-sonnet-5-5", LlmModels.CurrentModelId(LlmModels.ProviderClaude, id), id);
+                Assert.Equal("claude-sonnet-5-6", LlmModels.CurrentModelId(LlmModels.ProviderClaude, id), id);
             foreach (var id in new[] { "claude-opus-4-5", "claude-opus-4-5-20251101" })
-                Assert.Equal("claude-opus-5-5", LlmModels.CurrentModelId(LlmModels.ProviderClaude, id), id);
+                Assert.Equal("claude-opus-5-6", LlmModels.CurrentModelId(LlmModels.ProviderClaude, id), id);
             Assert.Equal("gemini-3.8-flash", LlmModels.CurrentModelId(LlmModels.ProviderGemini, "gemini-3.7-flash"), "3.7 Flash");
             Assert.Equal("gemini-3.6-flash", LlmModels.CurrentModelId(LlmModels.ProviderGemini, "gemini-3-flash-preview"), "3 Flash Preview");
             Assert.Equal("mistral-large", LlmModels.CurrentModelId(LlmModels.ProviderMistral, "mistral-large-latest"), "Mistral Large alias");
@@ -79,7 +79,7 @@ namespace Supervertaler.Core.Tests
         {
             // Core's own safety-net prices; the plugins' pricing.json has them too.
             foreach (var id in new[] { "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-carbon", "gpt-6.2-sol", "gpt-6.1-terra",
-                "gpt-6-luna", "gpt-5.6-terra", "claude-sonnet-5-5", "claude-opus-5-5", "gemini-3.6-flash" })
+                "gpt-6-luna", "gpt-5.6-terra", "claude-sonnet-5-6", "claude-opus-5-6", "gemini-3.6-flash" })
                 Assert.True(TokenEstimator.HasPricing(id), id + " is costed");
         }
 

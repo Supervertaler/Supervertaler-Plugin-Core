@@ -73,7 +73,7 @@ namespace Supervertaler.Core
         // reason: since 18 Nov 2026 the Claude list runs cheapest first, so that
         // Haiku is there for small mechanical requests (FuzzyFixer and the like),
         // and its first entry is not the one to translate with.
-        public const string DefaultClaudeModelId = "claude-sonnet-5-5";
+        public const string DefaultClaudeModelId = "claude-sonnet-5-6";
 
         // OpenAI's tiers, most capable to cheapest: the flagship, the balanced
         // model and the budget one OpenAI names as its starting points
@@ -123,10 +123,11 @@ namespace Supervertaler.Core
         // 2026-11-18; Haiku 5.5 added for the plugins' Light tasks. Until then:
         // Sonnet, Opus and Fable, 2026-09-28). The default for a new install is
         // DefaultClaudeModelId, not the first entry. Checked against Anthropic's
-        // own model list and pricing page on 2026-11-18. Superseded models leave
+        // own model list and pricing page on 2026-12-21. Superseded models leave
         // this list but not the price list: anyone with one saved keeps it - a
         // model missing from here shows in the custom model ID field and still
-        // works - and their runs are still costed. So Sonnet 5 (superseded by
+        // works - and their runs are still costed. So Sonnet 5.5 and Opus 5.5
+        // (superseded by 5.6, same prices, released 2026-12-21), Sonnet 5 (superseded by
         // Sonnet 5.5, same price, released 2026-09-28), Opus 5 (by Opus 5.5,
         // 2026-09-24) and Haiku 4.5 (out of the short list, same day as Sonnet
         // 5.5) all still run, and so does Fable 5.1 (by Fable 5.2, released
@@ -141,13 +142,13 @@ namespace Supervertaler.Core
             },
             new LlmModelInfo
             {
-                Id = "claude-sonnet-5-5", DisplayName = "Claude Sonnet 5.5",
+                Id = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6",
                 Description = "Recommended – newest Sonnet, near-Opus quality at Sonnet cost ($2/$10), 1M context",
                 Provider = LlmProvider.Claude
             },
             new LlmModelInfo
             {
-                Id = "claude-opus-5-5", DisplayName = "Claude Opus 5.5",
+                Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6",
                 Description = "Premium – Anthropic's newest Opus ($4/$20), 1M context. Top choice for hard legal/technical work",
                 Provider = LlmProvider.Claude
             },
@@ -282,7 +283,8 @@ namespace Supervertaler.Core
         // and every one again on 2026-12-12, when GPT-6.3 Astra, GPT-6.2 Sol,
         // Gemini 4 Carbon and DeepSeek V4.1 Flash came in and Qwen 3.8 27B (Free)
         // left: OpenRouter no longer lists its free route (WithdrawnModels).
-        // Superseded entries (Claude Sonnet 5 and Opus 5, GPT-5.5, GPT-5.6, GPT-5.4
+        // Claude Sonnet 5.6 and Opus 5.6 checked there on 2026-12-21.
+        // Superseded entries (Claude Sonnet 5.5, Opus 5.5, Sonnet 5 and Opus 5, GPT-5.5, GPT-5.6, GPT-5.4
         // Mini, Gemini 3 Flash, Gemini 3.1 Pro)
         // left the list but not the price list, so anyone with one saved keeps it. Qwen 3.6 Plus (Free) left because OpenRouter withdrew it:
         // choosing it failed.
@@ -290,13 +292,13 @@ namespace Supervertaler.Core
         {
             new LlmModelInfo
             {
-                Id = "anthropic/claude-sonnet-5.5", DisplayName = "Claude Sonnet 5.5",
+                Id = "anthropic/claude-sonnet-5.6", DisplayName = "Claude Sonnet 5.6",
                 Description = "Recommended – newest Sonnet, near-Opus quality at Sonnet cost, 1M context",
                 Provider = LlmProvider.OpenRouter
             },
             new LlmModelInfo
             {
-                Id = "anthropic/claude-opus-5.5", DisplayName = "Claude Opus 5.5",
+                Id = "anthropic/claude-opus-5.6", DisplayName = "Claude Opus 5.6",
                 Description = "Premium – Anthropic's newest Opus, 1M context. Top choice for hard legal/technical work",
                 Provider = LlmProvider.OpenRouter
             },
@@ -415,13 +417,13 @@ namespace Supervertaler.Core
                 ["gpt-4o"] = "gpt-6-luna",
                 ["gpt-4o-mini"] = "gpt-6-luna",
                 // Anthropic, platform.claude.com/docs/en/about-claude/model-deprecations,
-                // checked 2026-12-17: Sonnet 4.5 retired on 2026-11-30 (requests
+                // checked 2026-12-21: Sonnet 4.5 retired on 2026-11-30 (requests
                 // fail), Opus 4.5 retires on 2027-01-22; these are its named
                 // replacements. The dated and undated ids are the same model.
-                ["claude-sonnet-4-5"] = "claude-sonnet-5-5",
-                ["claude-sonnet-4-5-20250929"] = "claude-sonnet-5-5",
-                ["claude-opus-4-5"] = "claude-opus-5-5",
-                ["claude-opus-4-5-20251101"] = "claude-opus-5-5",
+                ["claude-sonnet-4-5"] = "claude-sonnet-5-6",
+                ["claude-sonnet-4-5-20250929"] = "claude-sonnet-5-6",
+                ["claude-opus-4-5"] = "claude-opus-5-6",
+                ["claude-opus-4-5-20251101"] = "claude-opus-5-6",
                 // Google, deprecations page, checked 2026-12-17: these already
                 // route to the model named, so the move only makes the setting
                 // say what answers. Not 3.5 Flash, which Google routes to 3.6

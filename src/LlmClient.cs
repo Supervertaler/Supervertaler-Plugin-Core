@@ -3871,8 +3871,8 @@ namespace Supervertaler.Core
         // beginning up to a breakpoint (cache_control) for five minutes from its
         // last use, or for an hour when the breakpoint asks for it; a later request
         // that begins with the same bytes reads it for a tenth of the input price
-        // (a twentieth on Sonnet 5.5 and Opus 5.5, a fortieth on Fable 5.1 and
-        // 5.2), and writing it costs 1.25 times, 2 times for the hour. A read
+        // (a twentieth on Sonnet and Opus 5.5 and 5.6, a fortieth on Fable 5.1
+        // and 5.2), and writing it costs 1.25 times, 2 times for the hour. A read
         // restarts the clock at no charge. At most four breakpoints per request,
         // and one-hour breakpoints must come before five-minute ones or the
         // request is refused; below the model's minimum (512 tokens on the

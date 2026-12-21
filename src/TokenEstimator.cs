@@ -150,16 +150,19 @@ namespace Supervertaler.Core
             var lc = model.ToLowerInvariant();
 
             // Anthropic native + OpenRouter→Anthropic. A cache read is 0.1x the input
-            // rate, except on the newest models: 0.05x on Claude Opus 5.5 and Sonnet
-            // 5.5, 0.025x on Claude Fable 5.1 and 5.2 and Mythos 5.1 and 5.2
+            // rate, except on the newest models: 0.05x on Claude Opus and Sonnet 5.5
+            // and 5.6, 0.025x on Claude Fable 5.1 and 5.2 and Mythos 5.1 and 5.2
             // (Anthropic's pricing page, checked 2026-09-28; 5.2's $0.20 against $8
             // checked 2026-11-10; Sonnet 5.5's $0.10 against $2 in the prompt
-            // caching documentation, checked 2026-11-15). At 0.1x their cache reads
+            // caching documentation, checked 2026-11-15; Opus 5.6 and Sonnet 5.6 the
+            // same as their 5.5, checked 2026-12-21). At 0.1x their cache reads
             // were costed at two and four times what they are billed. Five-minute
             // writes are 1.25x on all of them; one-hour writes 2x (see Price).
             if (lc.Contains("claude") || lc.StartsWith("anthropic/"))
             {
-                if (lc.Contains("opus-5-5") || lc.Contains("opus-5.5")
+                if (lc.Contains("opus-5-6") || lc.Contains("opus-5.6")
+                    || lc.Contains("sonnet-5-6") || lc.Contains("sonnet-5.6")
+                    || lc.Contains("opus-5-5") || lc.Contains("opus-5.5")
                     || lc.Contains("sonnet-5-5") || lc.Contains("sonnet-5.5"))
                     return (0.05m, 1.25m);
                 if (lc.Contains("fable-5-1") || lc.Contains("fable-5.1")
