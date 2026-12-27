@@ -249,6 +249,14 @@ namespace Supervertaler.Core
             },
             new LlmModelInfo
             {
+                // A mixture of experts: about 4 of its 26 billion parameters work on
+                // each token, so it runs on a computer without a graphics card.
+                Id = "gemma4:26b-a4b", DisplayName = "Gemma 4 26B",
+                Description = "Best quality in our tests, but slower (24 GB RAM)",
+                Provider = LlmProvider.Ollama
+            },
+            new LlmModelInfo
+            {
                 Id = "translategemma:4b", DisplayName = "TranslateGemma 4B",
                 Description = "Lightweight translation model (6 GB RAM)",
                 Provider = LlmProvider.Ollama
