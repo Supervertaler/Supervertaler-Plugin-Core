@@ -1157,6 +1157,86 @@ namespace Supervertaler.Core.Tests
         }
 
         /// <summary>
+        /// Where the Help link goes is said by the result, not guessed by each
+        /// product: <c>LinkAfterParagraph</c> is the paragraph that advises
+        /// replacing the keys. It is not always the last one, and there is not
+        /// always a link.
+        /// </summary>
+        public static void TheHelpLink_SaysWhichParagraphItFollows()
+        {
+            void Check(PlainKeyImport import, int paragraphs, int linkAfter, string what)
+            {
+                Assert.Equal(paragraphs, import.Paragraphs.Count, what + ": paragraphs (" + import.Notice + ")");
+                Assert.Equal(linkAfter, import.LinkAfterParagraph, what + ": the paragraph the link follows");
+                Assert.Equal(linkAfter >= 0, import.LinkUrl != null && import.LinkText != null, what + ": a link exactly when it has a place");
+                if (linkAfter >= 0)
+                    Assert.True(import.Paragraphs[linkAfter] == Advice1 || import.Paragraphs[linkAfter] == AdviceN, what + ": and that paragraph is the advice");
+            }
+
+            using (var s = new KeyScene())
+            {
+                Check(ApiKeyStore.ImportPlainFile(), 0, -1, "nothing to import");
+
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                Check(ApiKeyStore.ImportPlainFile(), 2, 1, "keys moved");
+
+                s.WritePlain(Locked.Json("claude", K2));
+                Check(ApiKeyStore.ImportPlainFile(), 2, 1, "one key moved, one saved key replaced");
+
+                s.WritePlain("");
+                Check(ApiKeyStore.ImportPlainFile(), 0, -1, "a keyless file removed");
+            }
+
+            using (var s = new KeyScene())   // a damaged locked file set aside: its paragraph comes after the link's
+            {
+                s.WriteLockedBytes(DamagedLockedFile());
+                s.WritePlain(Locked.Json("claude", K1));
+                var import = ApiKeyStore.ImportPlainFile();
+                Check(import, 3, 1, "keys moved, damaged locked file set aside");
+                Assert.Equal(M6(s.SetAside()[0]), import.Paragraphs[2], "the last paragraph is the damaged file's, and the link is not under it");
+            }
+
+            using (var s = new KeyScene())   // a damaged locked file but no key to move: it is not touched, nothing to say
+            {
+                s.WriteLockedBytes(DamagedLockedFile());
+                s.WritePlain("{}");
+                Check(ApiKeyStore.ImportPlainFile(), 0, -1, "no key moved beside a damaged locked file");
+                Assert.Equal(0, s.SetAside().Length, "and the damaged file is left for the next save to set aside");
+            }
+
+            using (var s = new KeyScene())   // the old file could not be removed
+            {
+                s.WritePlain(Locked.Json("claude", K1));
+                File.SetAttributes(s.PlainPath, FileAttributes.ReadOnly);
+                try { Check(ApiKeyStore.ImportPlainFile(), 2, 1, "moved, old file not removed"); }
+                finally { File.SetAttributes(s.PlainPath, FileAttributes.Normal); }
+            }
+
+            using (var s = new KeyScene())   // not a valid key file, with and without a key in it
+            {
+                s.WritePlain("{\n  \"claude\": \"" + K1 + "\",\n}");
+                Check(ApiKeyStore.ImportPlainFile(), 2, 1, "not valid, one key found");
+                s.WritePlain("[1, 2]");
+                Check(ApiKeyStore.ImportPlainFile(), 1, -1, "not valid, no key found");
+            }
+
+            using (var s = new KeyScene())   // two keys for one provider, with and without another key
+            {
+                s.WritePlain(Locked.Json("anthropic", K1, "claude", K2, "openai", "sk-test-O1"));
+                Check(ApiKeyStore.ImportPlainFile(), 2, 1, "a clash, one other key moved");
+                s.WritePlain(Locked.Json("anthropic", K1, "claude", K2));
+                Check(ApiKeyStore.ImportPlainFile(), 1, -1, "a clash, nothing moved");
+            }
+
+            using (var s = new KeyScene())   // nothing could be moved
+            {
+                s.WritePlain(Locked.Json("claude", K1));
+                using (new FileStream(s.PlainPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Check(ApiKeyStore.ImportPlainFile(), 1, -1, "the import failed");
+            }
+        }
+
+        /// <summary>
         /// Design note §8, test 6: a truncated locked file is damaged - every key in it
         /// unreadable, with a message naming the file - and at the next write it is
         /// set aside, byte for byte, never overwritten, and reported with M6.

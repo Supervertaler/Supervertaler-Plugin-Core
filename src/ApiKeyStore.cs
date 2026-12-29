@@ -76,6 +76,15 @@ namespace Supervertaler.Core
 
         /// <summary>Where that link goes (<see cref="ApiKeyStore.KeysMovedHelpUrl"/>); null when this notice has no link.</summary>
         public string LinkUrl { get; internal set; }
+
+        /// <summary>
+        /// Which of <see cref="Paragraphs"/> the link belongs to, counted from 0:
+        /// show the link at the end of that paragraph, or directly under it. It is
+        /// the paragraph that advises replacing the keys, which is not always the
+        /// last one - a paragraph about a damaged locked file can follow it. -1
+        /// when this notice has no link.
+        /// </summary>
+        public int LinkAfterParagraph { get; internal set; } = -1;
     }
 
     /// <summary>
@@ -935,6 +944,7 @@ namespace Supervertaler.Core
                     + (result.Imported == 1 ? "that key" : "those keys") + " at the provider.");
                 result.LinkText = KeysMovedHelpLinkText;
                 result.LinkUrl = KeysMovedHelpUrl;
+                result.LinkAfterParagraph = paragraphs.Count - 1;   // the advice just added
             }
             if (setAside != null) paragraphs.Add(DamagedNotice(setAside));
 

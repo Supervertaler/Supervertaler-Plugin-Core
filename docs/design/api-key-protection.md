@@ -1101,7 +1101,10 @@ core is working on the old one" is an ordinary event, not a theoretical one.
 21. **Every outcome of the import now says first what happened, in the user's terms, and
     comes in parts.** `PlainKeyImport` has, besides `Notice`: `Heading` (one sentence, for
     bold), `Paragraphs` (in order; empty, never null), `LinkText` and `LinkUrl` (null
-    when the notice has no link). `Notice` is the same words as one plain string –
+    when the notice has no link), and `LinkAfterParagraph`: the number, from 0, of the
+    paragraph the link belongs to – the advice – or -1 when there is no link. A product
+    shows the link at the end of that paragraph or directly under it and does not work
+    out the place itself: the advice is not always the last paragraph (M6 can follow). `Notice` is the same words as one plain string –
     heading, then the paragraphs, a space between – with no link, no web address and no
     "see Help". The address is written once, in `ApiKeyStore.KeysMovedHelpUrl`; the
     link's words are `ApiKeyStore.KeysMovedHelpLinkText`. The log line is the notice
