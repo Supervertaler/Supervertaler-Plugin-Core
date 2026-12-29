@@ -1,7 +1,10 @@
 # API keys locked to the computer
 
-**Status: decisions taken 30 Oct 2026. Step 1 built in core on 30 Oct 2026 (core branch
-`api-key-lock-step1`, not merged; see §13); the products follow.** Written 2026-10-30. Covers
+**Status: decisions taken 30 Oct 2026. Step 1 built in core on 30 Oct 2026 and since
+released in every Windows product. Step 2 built in core on 29 Dec 2026 (core branch
+`api-key-lock-step2`, not merged; see §13); the Windows products follow, one at a time.
+On 29 Dec 2026 Michael brought step 2 forward for the Windows products, without waiting
+for the Workbench Mac build that §5 lists first.** Written 2026-10-30. Covers
 Supervertaler for Trados, Supervertaler for memoQ, Sidekick and Workbench (and the
 Python core package). Building comes afterwards, one product at a time.
 
@@ -427,6 +430,10 @@ A save counts as done when the file that decides is written: the plain file in s
 (a failed locked write is logged, and the next start's sync repeats it), the locked file
 in step 2.
 
+*As built in core (§13, step 2, decision 1), a step-2 save does these in the other order:
+it holds the plain file, locks the key, and then takes the key out of the plain file. The
+order in the table would cost a key whenever the locked file cannot be written.*
+
 **At start-up:**
 
 - **Step 1 sync:** each key in the plain file is copied into the locked file where the
@@ -761,7 +768,12 @@ already follows them.
 
 ---
 
-## 13. Step 1 in core, as built (30 Oct 2026)
+## 13. In core, as built
+
+Step 1 first, as it was built on 30 Oct 2026; then step 2, built on 29 Dec 2026, which
+replaces parts of it. A product worker building step 2 reads the step-2 part.
+
+### Step 1 (30 Oct 2026)
 
 Core branch `api-key-lock-step1`. What the product workers call, and what was decided
 where the plan above is silent.
@@ -833,3 +845,135 @@ file (read, parse, unlock) 0.8 ms; a start-up sync of 15 keys with nothing to ch
 the cross-language script (§8), the GroupShare password, and all product changes in §4.
 M6 says "Please paste your keys in again" although in step 1 the sync restores every key
 the plain file still has; worth a softer step-1 wording when a product first shows it.
+
+### Step 2 (29 Dec 2026)
+
+Core branch `api-key-lock-step2`, cut from core main d7d6f84. Core only: the products'
+own plain copies (§5, "What happens to the existing plain copies") are each product's
+step 2.
+
+**What core does now**
+
+- **Saving** writes the locked file and nothing else. Core never creates the plain file
+  and never writes a key into it.
+- **Reading** takes the locked file's key when this Windows account can unlock one, else
+  the key in a plain file that is still there (§5). So a key whose import has not
+  happened yet, or failed, still works.
+- **At start-up**, `ImportPlainFile()` locks every key in the plain file, reads each one
+  back from the locked file on disk, and only when every key has come back deletes the
+  plain file – with `File.Delete`: not the Recycle Bin, no overwrite pass. A plain file
+  that appears later (a company's key file, a key typed by hand, a save by a product
+  still at step 1) is taken the same way at the next start.
+- **`LlmClient.ResolveApiKey`** no longer reads Workbench's `settings.json`. Its order is
+  the shared keys, then the plugin's own keys (until the plugin has cleared them).
+
+**API, for the product workers**
+
+- `SyncLocked()` and `LockedKeySync` are gone. Call `ImportPlainFile()` once per start
+  where `SyncLocked()` was called, then `MigrateFrom`. It returns a `PlainKeyImport`:
+  `Imported` (keys locked and read back), `Failed` (the plain file is still there; no key
+  was lost; the next start tries again) and `Notice` (the sentence for the settings
+  window's status line: M4, M5, M6 or one of the two new ones below; null when there was
+  nothing to import; already logged). A product that still calls `SyncLocked()` does not
+  compile, on purpose: core's step 2 cannot be taken without the product's.
+- `Set` has the same signature, but **now returns false when the locked file cannot be
+  written**. In step 1 that save still counted, because the plain file decided. A product
+  must show a failed save.
+- `MigrateFrom(local)` now locks a product's own keys into the locked file, never the
+  plain one, and still never past a key either file holds. A product may clear its own
+  copy of a key once `Status(id)` is `Present`.
+- `Get`, `Status`, `MissingKeyMessage`, `UnreadableKeyNote`, `PrivateId`, `Load`,
+  `FilePath`, `LockedFilePath`, `Log`, `CheckShape`: unchanged. `Load()` is the plain
+  file only, normally empty now.
+- A test or harness still has to redirect both the data root and the locked file.
+
+**Decided while building**
+
+1. **A save locks the key first and takes it out of the plain file second**, holding the
+   plain file throughout. §5's table has it the other way round (plain first). With that
+   order, on a computer where the locked file cannot be written – the very case in which
+   a plain file is still there – every OK in a settings dialogue would take the keys out
+   of the plain file and then fail to lock them: keys lost. In the order built, a failed
+   save changes nothing and the key that worked still works. The price: if a product dies
+   between the two writes, the plain file still has the older key and the next start's
+   import locks it over the new one. That needs a crash within a few milliseconds while a
+   plain file exists, and it shows (the box has the older key).
+2. **The lock is still "plain file first, then locked file", and still the file itself.**
+   The import holds the plain file, closed to every other reader and writer, from its
+   read to its delete; a save holds it the same way. Trados, memoQ and Sidekick starting
+   at once: one imports, the others wait up to a second and then find no file. A save
+   and an import never interleave, so an import cannot lock an older key over one being
+   saved.
+3. **Nothing is deleted that was not fully understood.** The import deletes the plain
+   file only when it is a JSON object whose values are all text, read with the
+   framework's parser. Anything else – cut short, a comma too many, a settings file put
+   there by mistake – is left byte for byte and reported. The keys that can still be made
+   out in it are locked all the same, since that only adds: a key typed by hand with a
+   slip works, and the file waits for the user. New wording, not in §7: "The file <path>
+   is not a valid API key file, so it has been left where it is. The 1 API key found in
+   it is locked to this computer; check the file, then delete it." (with no key found:
+   "Correct it, or delete it if you no longer need it.")
+4. **A plain file with no keys** – empty, `{}`, a comment only – is deleted without a
+   notice.
+5. **A delete that fails** (a read-only file, as a company might hand one out) loses
+   nothing: the keys are locked already and are read from the locked file. It is reported
+   and tried again at every start. New wording: "Your API keys from <path> are locked to
+   this computer, but the file could not be removed (<reason>). Supervertaler tries again
+   at its next start; you can also delete the file yourself."
+6. **Saving past a plain file that cannot be changed** (read-only, or held by another
+   program for more than a second): a key the file does not mention saves as usual, and
+   so does the same key again. A different key for a provider the file does hold is
+   refused and logged with the file's path, because the next start would lock the file's
+   key over it. Without this exception no key at all could be saved while such a file
+   exists.
+7. **M5 gives core's reason, without "Windows said:"**: "the locked key file could not be
+   written", "the file could not be opened: …", "Windows would not lock 2 API keys", "the
+   Anthropic key did not read back from the locked key file". Windows' own words are
+   rarely available at that point, and the reason never contains a key.
+8. **M4 counts the keys in the file**, also ones the locked file already held ("Locked 1
+   API key … replace that key …" for one). When a damaged locked file was set aside
+   during the import, M6 follows M4 in the same notice.
+9. **The locked file is rewritten by an import only when a key differs.** A plain file
+   that cannot be removed does not cause a write at every start.
+10. **The import sweeps abandoned temporary files beside the plain file** (older than five
+    minutes): left by a writer that was killed, they hold plain keys too.
+11. **An unreadable locked key with a plain key beside it reads as the plain key** (§5's
+    rule, taken literally: "locked if it holds a readable X, else plain"), and the import
+    then replaces the unreadable entry.
+12. **Found in the step-1 code:** the plain file was rendered with a comma after its
+    comment line even when no key followed, which is not valid JSON. The old reader never
+    noticed. Fixed, because the import would otherwise never delete a plain file that a
+    save had just emptied.
+
+**Known, accepted**
+
+- **M5's "still being used from that file" is not true of one case:** the locked file
+  holds an older key this account can unlock, the plain file a newer one, and the import
+  keeps failing. Reads then take the older locked key until an import succeeds. It needs
+  a locked file that can be read but not written.
+- **A product at step 1 beside one at step 2** behaves as §5's table says; the step-1
+  product recreates the plain file on its saves, and the next step-2 start removes it.
+- **Workbench's own keys** are no longer found by Trados. A user whose only key was in
+  Workbench's `settings.json`, and who never started a step-1 Workbench (which copied its
+  keys into the shared ones), is asked for the key.
+
+**Measured** (core tests, ThinkPad): one unlock 0.09 ms; one lookup from the locked file
+0.25 ms; a start with no plain file 0.06 ms; an import of 15 keys 16 ms; an import of
+1,500 keys 0.4 s.
+
+**Tests** (`tests\LockedKeyTests.cs`, `tests\ApiKeyStoreTests.cs`; temporary folders
+only, and the run checks that the user's own key files are untouched): the step-2 state
+table (six plain files by five locked files, read before, import, read after, second
+import); the import that cannot write the locked file (§8, test 5); the read-back check
+itself, and an import whose write succeeds but whose keys do not read back; a plain file
+that cannot be deleted, one held by another program, one that is not a key file; a save
+beside a plain file; the company-key and hand-typed routes; the rows of §5 with a
+product still at step 1; three processes importing at once; a saver and two importers at
+once; a writer and an importer each killed twenty-five times at a random moment. Checked
+by breaking the code on purpose, six ways (a save that takes the key out of the plain
+file although locking failed; an import that deletes a file it did not understand, that
+skips the read-back, that deletes although locking failed, that does not hold the plain
+file; a read that ignores the plain file): each made at least one test fail.
+
+**Not built here:** every product's own step 2 (§4, §5), the cross-language script
+(§8), the GroupShare password, the Help pages, the Mac.

@@ -25,7 +25,9 @@ namespace Supervertaler.Core.Tests
                     case "--parse-reply": return ParseReply(a[1]);
                     case "--keys-forever": return KeysForever(a[1]);
                     case "--keys-loop": return KeysLoop(a[1], a[2], a[3], int.Parse(a[4]));
-                    case "--sync-loop": return SyncLoop(a[1], a[2], int.Parse(a[3]));
+                    case "--import-loop": return ImportLoop(a[1], a[2], int.Parse(a[3]));
+                    case "--import-once": return ImportOnce(a[1], a[2]);
+                    case "--import-forever": return ImportForever(a[1]);
                     case "--copy-library": return CopyLibrary(a[1], a[2], a[3]);
                     case "--resolve-library": return ResolveLibrary(a[1], a[2], a[3]);
                     default:
@@ -96,16 +98,58 @@ namespace Supervertaler.Core.Tests
             return 0;
         }
 
-        /// <summary>Runs the start-up sync <paramref name="n"/> times, and says how many failed.</summary>
-        private static int SyncLoop(string root, string goFile, int n)
+        /// <summary>Runs the start-up import <paramref name="n"/> times, and says how many failed.</summary>
+        private static int ImportLoop(string root, string goFile, int n)
         {
             UseKeysUnder(root);
             WaitFor(goFile);
             int failed = 0;
             for (int i = 0; i < n; i++)
-                if (ApiKeyStore.SyncLocked().Failed) failed++;
+            {
+                if (ApiKeyStore.ImportPlainFile().Failed) failed++;
+                Thread.Sleep(1);
+            }
             Console.WriteLine("failed=" + failed);
             return 0;
+        }
+
+        /// <summary>One start-up import, as a product starting does. Says what it did.</summary>
+        private static int ImportOnce(string root, string goFile)
+        {
+            UseKeysUnder(root);
+            WaitFor(goFile);
+            var import = ApiKeyStore.ImportPlainFile();
+            Console.WriteLine("imported=" + import.Imported + " failed=" + import.Failed);
+            return 0;
+        }
+
+        /// <summary>
+        /// Until the parent kills it: puts a plain key file in place, as a company's
+        /// key file or an older product would, and imports it - each round with new
+        /// values, g1, g2, ... for the five keys k0..k4. Says "writing" once started.
+        /// </summary>
+        private static int ImportForever(string root)
+        {
+            UseKeysUnder(root);
+            var plain = ApiKeyStore.FilePath;
+            Directory.CreateDirectory(Path.GetDirectoryName(plain));
+            Console.WriteLine("writing");
+            Console.Out.Flush();
+            for (int g = 1; ; g++)
+            {
+                var sb = new StringBuilder("{");
+                for (int k = 0; k < 5; k++)
+                    sb.Append(k == 0 ? "" : ",").Append("\n  \"k").Append(k).Append("\": \"sk-g").Append(g).Append('-').Append(new string('x', 200)).Append('"');
+                sb.Append("\n}\n");
+
+                // In one step, so the parent never sees half a file that this child
+                // wrote; a half-written plain file has its own test.
+                var temp = plain + ".new";
+                File.WriteAllText(temp, sb.ToString(), new UTF8Encoding(false));
+                File.Move(temp, plain);
+
+                ApiKeyStore.ImportPlainFile();
+            }
         }
 
         /// <summary>The parent's data root and its locked key file, never the user's.</summary>

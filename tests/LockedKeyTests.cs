@@ -12,14 +12,17 @@ using System.Web.Script.Serialization;
 namespace Supervertaler.Core.Tests
 {
     /// <summary>
-    /// The locked key file, step 1 of docs/design/api-key-protection.md: read the
-    /// plain file first, else the locked one; save the plain file, then the locked
-    /// one; sync plain into locked at start-up, never removing. Mostly the ways it
-    /// can go wrong - a key locked under another account, a damaged or half-written
-    /// file, a file someone else holds, products at different steps - because the
-    /// rule is that none of them ends as an empty box or a blank or older key sent
-    /// to a provider. Every test works in a temporary data root and a temporary
-    /// locked file; the run as a whole checks the user's own are untouched.
+    /// The locked key file, step 2 of docs/design/api-key-protection.md: every save
+    /// goes to the locked file only; a read takes the locked file, else a plain
+    /// file that has not been imported yet; the start-up import locks every key in
+    /// a plain file, reads each one back, and only then deletes it. Mostly the ways
+    /// it can go wrong - a key locked under another account, a damaged or
+    /// half-written file of either kind, a file someone else holds or that cannot
+    /// be deleted, products at different steps - because the rule is that none of
+    /// them costs the user a key that worked, and none ends as an empty box or a
+    /// blank or older key sent to a provider. Every test works in a temporary data
+    /// root and a temporary locked file; the run as a whole checks the user's own
+    /// are untouched.
     /// </summary>
     [Tests]
     internal static class LockedKeyTests
@@ -35,10 +38,18 @@ namespace Supervertaler.Core.Tests
         private const string M2 = "Can't use your Anthropic key \u2013 it can't be read on this computer (saved under another Windows sign-in, "
                                 + "or your Windows password was reset). Paste it in again in AI Settings.";
 
+        private static string M4(int keys, string plainPath) =>
+            "Locked " + keys + (keys == 1 ? " API key" : " API keys") + " from " + plainPath + " to this computer and removed the file. "
+            + "If that folder was ever shared or synced, replace " + (keys == 1 ? "that key" : "those keys") + " at the provider \u2013 see Help.";
+
+        private static string M5(string plainPath, string why) =>
+            "Your API keys in " + plainPath + " could not be locked to this computer (" + why
+            + "). They are still being used from that file, which has been left where it is.";
+
         private static string M6(string setAside) =>
             "The file holding your locked API keys was damaged and has been set aside as " + setAside + ". Please paste your keys in again.";
 
-        public static void RoundTrip_TheKeyAppearsNowhereInTheLockedFile()
+        public static void RoundTrip_TheKeyAppearsNowhereOnDiskUnlocked()
         {
             using (var s = new KeyScene())
             {
@@ -56,13 +67,21 @@ namespace Supervertaler.Core.Tests
                 Assert.True(blob.StartsWith("AQAAANCMnd8BFdERjHoAwE/Cl+sB", StringComparison.Ordinal), "a Windows DPAPI blob");
                 Assert.True(s.LockedEntries().ContainsKey("_comment"), "the file says what it is");
 
-                // With the plain file gone - as after step 2's import - it still reads.
-                File.Delete(s.PlainPath);
+                // Step 2: nothing else was written. No plain file, and the key's text
+                // in no file anywhere under the data root.
+                Assert.True(!File.Exists(s.PlainPath), "no plain key file");
+                foreach (var file in Directory.GetFiles(s.Dir, "*", SearchOption.AllDirectories))
+                    Assert.True(IndexOf(File.ReadAllBytes(file), new UTF8Encoding(false).GetBytes(key)) < 0, "the key is not in " + file);
+
                 Assert.Equal(key, ApiKeyStore.Get("claude"), "read from the locked file");
                 Assert.Equal(ApiKeyStatus.Present, ApiKeyStore.Status("claude"), "present");
                 Assert.Equal(null, ApiKeyStore.MissingKeyMessage("claude", Place), "nothing to say");
                 Assert.Equal(null, ApiKeyStore.UnreadableKeyNote("claude"), "no note");
                 Assert.Equal(0, Directory.GetFiles(s.LockedDir, "*.tmp").Length, "no temporary file left");
+
+                Assert.True(ApiKeyStore.Set("claude", ""), "removed");
+                Assert.Equal(ApiKeyStatus.Absent, ApiKeyStore.Status("claude"), "gone");
+                Assert.True(!s.LockedEntries().ContainsKey("claude"), "from the locked file");
             }
         }
 
@@ -98,8 +117,8 @@ namespace Supervertaler.Core.Tests
 
                 Assert.True(ApiKeyStore.Set("claude", K2), "a new key saved");
                 Assert.Equal(K2, s.Unlocked("claude"), "the new key replaced it");
-                File.Delete(s.PlainPath);
-                Assert.Equal(K2, ApiKeyStore.Get("claude"), "and reads from the locked file");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "and reads");
+                Assert.True(!File.Exists(s.PlainPath), "no plain file written along the way");
             }
         }
 
@@ -121,17 +140,19 @@ namespace Supervertaler.Core.Tests
         }
 
         /// <summary>
-        /// Design note §8, test 3, for step 1: every combination of the plain file
-        /// (absent, K1, K2, damaged, empty) and the locked file (absent, K1, K2,
-        /// unreadable entry, damaged). What a read yields, then what the start-up
-        /// sync leaves. It is the mixed-version test and the crash test too: plain K2
-        /// with locked K1 is a step-1 save that died between its two writes; plain
-        /// absent with locked K2 is after a step-2 import; a damaged locked file is a
-        /// half-written one. It asserts the key each state yields.
+        /// Design note §8, test 3, for step 2: every combination of the plain file
+        /// (absent, K1, K2, damaged, cut short after a whole key, empty) and the
+        /// locked file (absent, K1, K2, unreadable entry, damaged). What a read
+        /// yields before the import, what the import leaves in both files and
+        /// reports, and what a read yields after. It is the mixed-version test and
+        /// the crash test too: plain K2 with locked K1 is a step-1 save that died
+        /// between its two writes, or a save by a product not yet updated; plain K1
+        /// with locked K1 is an import killed before its delete; a damaged file of
+        /// either kind is a half-written one. It asserts the key each state yields.
         /// </summary>
-        public static void StateTable_Step1_EveryPlainAndLockedFile()
+        public static void StateTable_Step2_EveryPlainAndLockedFile()
         {
-            var plains = new[] { "absent", "K1", "K2", "damaged", "empty" };
+            var plains = new[] { "absent", "K1", "K2", "damaged", "cutShort", "empty" };
             var lockeds = new[] { "absent", "K1", "K2", "unreadable", "damaged" };
             var deepl = Locked.Lock("deepl-test-D1");   // Sidekick's, which core must keep
 
@@ -145,6 +166,7 @@ namespace Supervertaler.Core.Tests
                             case "K1": s.WritePlain(Locked.Json("claude", K1)); break;
                             case "K2": s.WritePlain(Locked.Json("claude", K2)); break;
                             case "damaged": s.WritePlain("{\n  \"claude\": \"" + K2.Substring(0, 12)); break;
+                            case "cutShort": s.WritePlain("{\n  \"claude\": \"" + K2 + "\",\n  \"openai\": \"sk-te"); break;
                             case "empty": s.WritePlain(""); break;
                         }
                         switch (l)
@@ -158,13 +180,14 @@ namespace Supervertaler.Core.Tests
                                 break;
                         }
 
-                        var plainKey = p == "K1" ? K1 : p == "K2" ? K2 : null;
+                        var plainKey = p == "K1" ? K1 : p == "K2" || p == "cutShort" ? K2 : null;
                         var lockedKey = l == "K1" ? K1 : l == "K2" ? K2 : null;
-                        var expected = plainKey ?? lockedKey;
-                        var status = expected != null ? ApiKeyStatus.Present
-                                   : l == "unreadable" || l == "damaged" ? ApiKeyStatus.Unreadable
-                                   : ApiKeyStatus.Absent;
+                        var lockedTrouble = l == "unreadable" || l == "damaged";
 
+                        // Before the import: the locked file when it has a key this
+                        // account can unlock, else the plain file.
+                        var expected = lockedKey ?? plainKey;
+                        var status = expected != null ? ApiKeyStatus.Present : lockedTrouble ? ApiKeyStatus.Unreadable : ApiKeyStatus.Absent;
                         Assert.Equal(expected, ApiKeyStore.Get("claude"), where + ": read");
                         Assert.Equal(status, ApiKeyStore.Status("claude"), where + ": status");
                         if (status == ApiKeyStatus.Unreadable)
@@ -173,45 +196,77 @@ namespace Supervertaler.Core.Tests
 
                         var plainBefore = s.PlainBytes();
                         var lockedBefore = s.LockedBytes();
-                        var sync = ApiKeyStore.SyncLocked();
-                        Assert.True(!sync.Failed, where + ": the sync did not fail");
-                        Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), where + ": the sync does not touch the plain file");
+                        var import = ApiKeyStore.ImportPlainFile();
+                        var notValid = p == "damaged" || p == "cutShort";
 
-                        if (plainKey == null)
+                        Assert.Equal(plainKey == null ? 0 : 1, import.Imported, where + ": keys imported");
+                        Assert.Equal(notValid, import.Failed, where + ": failed only when the plain file is not a valid key file");
+
+                        if (notValid)
                         {
-                            Assert.Equal(0, sync.Locked, where + ": nothing to lock");
-                            Assert.True(KeyScene.Same(lockedBefore, s.LockedBytes()), where + ": the locked file exactly as it was");
-                            Assert.Equal(null, sync.Notice, where + ": nothing to report");
+                            Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), where + ": a plain file that is not valid is left byte for byte");
+                            Assert.True(import.Notice.StartsWith("The file " + s.PlainPath + " is not a valid API key file, so it has been left where it is. ", StringComparison.Ordinal),
+                                where + ": and reported: " + import.Notice);
+                            Assert.True(import.Notice.Contains(p == "cutShort"
+                                    ? "The 1 API key found in it is locked to this computer; check the file, then delete it."
+                                    : "Correct it, or delete it if you no longer need it."), where + ": with what to do: " + import.Notice);
                         }
                         else
                         {
-                            Assert.Equal(plainKey, s.Unlocked("claude"), where + ": the plain key locked");
-                            Assert.Equal(lockedKey == plainKey ? 0 : 1, sync.Locked, where + ": keys locked");
+                            Assert.True(!File.Exists(s.PlainPath), where + ": no plain file afterwards");
+                        }
+
+                        if (plainKey == null)
+                        {
+                            Assert.True(KeyScene.Same(lockedBefore, s.LockedBytes()), where + ": the locked file exactly as it was");
+                            Assert.Equal(0, s.SetAside().Length, where + ": nothing set aside");
+                            if (!notValid) Assert.Equal(null, import.Notice, where + ": nothing to report");
+                        }
+                        else
+                        {
+                            Assert.Equal(plainKey, s.Unlocked("claude"), where + ": the plain key locked, replacing what was there");
+                            if (lockedKey == plainKey)
+                                Assert.True(KeyScene.Same(lockedBefore, s.LockedBytes()), where + ": already locked, so the locked file is not rewritten");
+
+                            var said = notValid ? null : M4(1, s.PlainPath);
                             if (l == "damaged")
                             {
                                 var aside = s.SetAside();
-                                Assert.Equal(1, aside.Length, where + ": the damaged file set aside");
+                                Assert.Equal(1, aside.Length, where + ": the damaged locked file set aside");
                                 Assert.True(KeyScene.Same(lockedBefore, File.ReadAllBytes(aside[0])), where + ": byte for byte");
-                                Assert.Equal(M6(aside[0]), sync.Notice, where + ": M6 to show");
+                                Assert.True(import.Notice.EndsWith(" " + M6(aside[0]), StringComparison.Ordinal), where + ": M6 to show: " + import.Notice);
+                                if (said != null) said += " " + M6(aside[0]);
                             }
                             else
                             {
-                                Assert.Equal(null, sync.Notice, where + ": nothing to report");
+                                Assert.Equal(0, s.SetAside().Length, where + ": nothing set aside");
                                 if (l != "absent")
                                     Assert.Equal(deepl, s.LockedEntries()["deepl"], where + ": another product's key kept");
                             }
+                            if (said != null) Assert.Equal(said, import.Notice, where + ": M4 to show");
                         }
 
-                        Assert.Equal(expected, ApiKeyStore.Get("claude"), where + ": read after the sync");
-                        Assert.Equal(status, ApiKeyStore.Status("claude"), where + ": status after the sync");
+                        // After the import: what the plain file held, else what the
+                        // locked file had.
+                        var after = plainKey ?? lockedKey;
+                        var statusAfter = after != null ? ApiKeyStatus.Present : lockedTrouble ? ApiKeyStatus.Unreadable : ApiKeyStatus.Absent;
+                        Assert.Equal(after, ApiKeyStore.Get("claude"), where + ": read after the import");
+                        Assert.Equal(statusAfter, ApiKeyStore.Status("claude"), where + ": status after the import");
+
+                        // And a second start changes nothing more.
+                        var lockedAfter = s.LockedBytes();
+                        var again = ApiKeyStore.ImportPlainFile();
+                        Assert.True(KeyScene.Same(lockedAfter, s.LockedBytes()), where + ": a second import leaves the locked file alone");
+                        Assert.Equal(notValid, again.Failed, where + ": and reports the same");
                     }
         }
 
         /// <summary>
-        /// Design note §8, test 4: a damaged, empty or emptied plain file leaves the
-        /// locked file byte for byte; a plain file with one key changes that key only.
+        /// Design note §8, test 4, for the import: it replaces the keys the plain
+        /// file has and touches nothing else. A damaged, garbled, empty or keyless
+        /// plain file leaves the locked file byte for byte.
         /// </summary>
-        public static void TheSyncNeverRemoves()
+        public static void TheImportNeverRemovesWhatThePlainFileLacks()
         {
             using (var s = new KeyScene())
             {
@@ -220,20 +275,337 @@ namespace Supervertaler.Core.Tests
                     "deepl", Locked.Lock("deepl-test-D1"), "workbench:custom_openai:Acme server", w));
                 var before = s.LockedBytes();
 
-                foreach (var plain in new[] { "{\"claude\": \"sk-ant-te", "garbage <<<", "", "{}", "{\n  \"_comment\": \"no keys\"\n}" })
+                foreach (var plain in new[] { "{\"claude\": \"sk-ant-te", "garbage <<<", "", "   \r\n", "{}", "{\n  \"_comment\": \"no keys\"\n}", "{\"claude\": \"\", \"openai\": null}" })
                 {
                     s.WritePlain(plain);
-                    var sync = ApiKeyStore.SyncLocked();
-                    Assert.True(!sync.Failed && sync.Locked == 0, "nothing locked from '" + plain + "'");
+                    var import = ApiKeyStore.ImportPlainFile();
+                    Assert.Equal(0, import.Imported, "nothing imported from '" + plain + "'");
                     Assert.True(KeyScene.Same(before, s.LockedBytes()), "locked file untouched by '" + plain + "'");
+                    var left = plain.StartsWith("{\"claude\": \"sk-ant-te") || plain.StartsWith("garbage");
+                    Assert.Equal(left, File.Exists(s.PlainPath), "'" + plain + "': a file with nothing in it is removed, one that is not a key file is left");
+                    Assert.Equal(left, import.Failed, "'" + plain + "': reported only when left");
+                    if (File.Exists(s.PlainPath)) File.Delete(s.PlainPath);
                 }
 
+                // Something that is JSON but not a key file - a settings file put
+                // there by mistake - is not the import's to delete.
+                foreach (var plain in new[] { "[\"claude\"]", "{\"claude\": {\"key\": \"" + K2 + "\"}}", "{\"claude\": \"" + K2 + "\", \"retries\": 3}" })
+                {
+                    s.WritePlain(plain);
+                    var bytes = s.PlainBytes();
+                    var import = ApiKeyStore.ImportPlainFile();
+                    Assert.True(import.Failed && KeyScene.Same(bytes, s.PlainBytes()), "'" + plain + "' is left as it is");
+                    Assert.True(import.Notice.Contains("is not a valid API key file"), "and reported: " + import.Notice);
+                    File.Delete(s.PlainPath);
+                }
+                Assert.Equal(K2, s.Unlocked("claude"), "the one key that could be made out in the last of them is locked: that only adds");
+                s.WriteLockedBytes(before);
+
                 s.WritePlain(Locked.Json("openai", "sk-test-O2"));
-                Assert.Equal(1, ApiKeyStore.SyncLocked().Locked, "one key changed");
+                var one = ApiKeyStore.ImportPlainFile();
+                Assert.Equal(1, one.Imported, "one key imported");
+                Assert.Equal(M4(1, s.PlainPath), one.Notice, "M4, for one key");
                 Assert.Equal(K1, s.Unlocked("claude"), "the key the plain file lacks is kept");
                 Assert.Equal("sk-test-O2", s.Unlocked("openai"), "the key it has is replaced");
                 Assert.Equal("deepl-test-D1", s.Unlocked("deepl"), "Sidekick's key kept");
                 Assert.Equal(w, s.LockedEntries()["workbench:custom_openai:Acme server"], "Workbench's key kept, as it was");
+            }
+        }
+
+        /// <summary>
+        /// The company-key route and the hand-typed one (§5): a plain file put in
+        /// the settings folder at any time is locked and removed at the next start,
+        /// replacing the keys this computer had. Aliases, a byte-order mark and the
+        /// spellings a person types are all taken; the notice is M4.
+        /// </summary>
+        public static void ACompanyKeyFile_OrAHandTypedOne_IsLockedAndRemoved()
+        {
+            using (var s = new KeyScene())
+            {
+                ApiKeyStore.Set("claude", K1);
+                ApiKeyStore.Set("deepl", "deepl-test-D1");
+
+                // As Notepad saves it: a byte-order mark, the provider's other name,
+                // spaces round the key.
+                Directory.CreateDirectory(Path.GetDirectoryName(s.PlainPath));
+                File.WriteAllText(s.PlainPath, "{\r\n  \"Anthropic\": \"  " + K2 + " \",\r\n  \"openai\": \"sk-test-O1\"\r\n}\r\n", new UTF8Encoding(true));
+
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(!import.Failed, "imported: " + import.Notice);
+                Assert.Equal(2, import.Imported, "both keys");
+                Assert.Equal(M4(2, s.PlainPath), import.Notice, "M4");
+                Assert.True(s.LoggedAny(M4(2, s.PlainPath)), "logged too");
+                Assert.True(!s.LoggedAny(K2), "no key in the log");
+                Assert.True(!File.Exists(s.PlainPath), "the plain file is deleted");
+                Assert.Equal(0, Directory.GetFiles(Path.GetDirectoryName(s.PlainPath)).Length, "and nothing left beside it - no copy, no renamed file");
+
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "the company's key replaced this computer's, trimmed");
+                Assert.Equal(K2, s.Unlocked("claude"), "under the canonical id");
+                Assert.Equal("sk-test-O1", ApiKeyStore.Get("openai"), "the new provider's key is there");
+                Assert.Equal("deepl-test-D1", ApiKeyStore.Get("deepl"), "a key the file did not mention is kept");
+
+                // Typed by hand with a slip - a comma after the last line. The key is
+                // taken, but a file the import did not fully understand is not deleted.
+                var slip = "{\n  \"claude\": \"" + K1 + "\",\n}";
+                s.WritePlain(slip);
+                var typed = ApiKeyStore.ImportPlainFile();
+                Assert.Equal(1, typed.Imported, "the key is taken");
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "and used");
+                Assert.True(typed.Failed && File.ReadAllText(s.PlainPath) == slip, "the file is left as typed");
+                Assert.Equal("The file " + s.PlainPath + " is not a valid API key file, so it has been left where it is. "
+                    + "The 1 API key found in it is locked to this computer; check the file, then delete it.", typed.Notice, "and the user is told");
+            }
+        }
+
+        /// <summary>
+        /// Design note §8, test 5: the locked file is held by someone else, so the
+        /// import cannot write it. The plain file stays byte for byte, its keys are
+        /// still read from it, the report is M5 - and the next start finishes.
+        /// </summary>
+        public static void AnImportThatCannotWriteTheLockedFile_LeavesThePlainFileAndItsKeys()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WriteLocked(Locked.Json("deepl", Locked.Lock("deepl-test-D1")));
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                var plainBefore = s.PlainBytes();
+                var lockedBefore = s.LockedBytes();
+
+                using (new FileStream(s.LockedPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    var import = ApiKeyStore.ImportPlainFile();
+                    Assert.True(import.Failed, "reported as failed");
+                    Assert.Equal(0, import.Imported, "nothing counted as imported");
+                    Assert.Equal(M5(s.PlainPath, "the locked key file could not be written"), import.Notice, "M5");
+                    Assert.True(s.LoggedAny(import.Notice), "logged");
+                    Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), "the plain file is left byte for byte");
+                    Assert.Equal(K1, ApiKeyStore.Get("claude"), "its key is still read from it, even now");
+                    Assert.Equal("sk-test-O1", LlmClient.ResolveApiKey("openai", null, Place, out var problem), "and reaches an action");
+                    Assert.Equal(null, problem, "with nothing to complain of");
+
+                    // A settings dialog's OK meanwhile: the save fails, visibly, and
+                    // must not take the key out of the one file that still has it.
+                    Assert.True(!ApiKeyStore.Set("claude", K1), "a save meanwhile is reported as not saved");
+                    Assert.True(!ApiKeyStore.Set("claude", K2), "so is a changed key");
+                    Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), "and the plain file still has every key");
+                }
+                Assert.True(KeyScene.Same(lockedBefore, s.LockedBytes()), "the locked file is as it was");
+                Assert.True(!s.LoggedAny(K1), "no key in the log");
+
+                var next = ApiKeyStore.ImportPlainFile();
+                Assert.True(!next.Failed, "the next start goes through");
+                Assert.Equal(M4(2, s.PlainPath), next.Notice, "M4");
+                Assert.True(!File.Exists(s.PlainPath), "the plain file is gone");
+                Assert.Equal(K1, s.Unlocked("claude"), "claude locked");
+                Assert.Equal("sk-test-O1", s.Unlocked("openai"), "openai locked");
+                Assert.Equal("deepl-test-D1", s.Unlocked("deepl"), "the other key kept");
+            }
+        }
+
+        /// <summary>
+        /// The check that stands between locking a key and deleting the plain file:
+        /// every key must come back from the locked file on disk as it went in. Any
+        /// other answer - an entry missing, another key, one this account cannot
+        /// unlock, a damaged file, no file - is a reason, and a reason keeps the
+        /// plain file. The reason never contains a key.
+        /// </summary>
+        public static void TheReadBackCheck_AcceptsOnlyTheSameKeyBack()
+        {
+            using (var s = new KeyScene())
+            {
+                var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "claude", K1 }, { "openai", "sk-test-O1" } };
+
+                Assert.Equal("the Anthropic key did not read back from the locked key file", ApiKeyStore.ReadBackProblem(keys), "no locked file at all");
+
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1), "openai", Locked.Lock("sk-test-O1"), "deepl", Locked.Lock("deepl-test-D1")));
+                Assert.Equal(null, ApiKeyStore.ReadBackProblem(keys), "every key back as it went in");
+
+                s.WriteLocked(Locked.Json("Claude", Locked.Lock(K1), "OPENAI", Locked.Lock("sk-test-O1")));
+                Assert.Equal(null, ApiKeyStore.ReadBackProblem(keys), "ids spelt in another case are the same ids");
+
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1)));
+                Assert.Equal("the OpenAI key did not read back from the locked key file", ApiKeyStore.ReadBackProblem(keys), "an entry missing");
+
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K2), "openai", Locked.Lock("sk-test-O1")));
+                Assert.Equal("the Anthropic key did not read back from the locked key file", ApiKeyStore.ReadBackProblem(keys), "another key");
+
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1 + " "), "openai", Locked.Lock("sk-test-O1")));
+                Assert.True(ApiKeyStore.ReadBackProblem(keys) != null, "one character more is another key");
+
+                s.WriteLocked(Locked.Json("claude", Locked.LockedElsewhere(K1), "openai", Locked.Lock("sk-test-O1")));
+                Assert.True(ApiKeyStore.ReadBackProblem(keys) != null, "one this account cannot unlock");
+
+                s.WriteLocked(Locked.Json("claude", Locked.Tampered(K1), "openai", Locked.Lock("sk-test-O1")));
+                Assert.True(ApiKeyStore.ReadBackProblem(keys) != null, "one with a flipped byte");
+
+                var whole = new UTF8Encoding(false).GetBytes(Locked.Json("claude", Locked.Lock(K1), "openai", Locked.Lock("sk-test-O1")));
+                s.WriteLockedBytes(whole.Take(whole.Length - 10).ToArray());
+                Assert.Equal("the locked key file could not be read back", ApiKeyStore.ReadBackProblem(keys), "a half-written file");
+
+                Assert.True(!s.LoggedAny(K1) && !s.LoggedAny("sk-test-O1"), "no key in the log");
+            }
+        }
+
+        /// <summary>
+        /// The locked write succeeds, but what is then read back from the locked
+        /// file is not what went in - here because the locked file's place changes
+        /// between the two, as a redirected profile folder could. The import must
+        /// not take the write's word for it: the plain file stays byte for byte,
+        /// its key is still read, the report is M5 naming the key, and the next
+        /// start finishes.
+        /// </summary>
+        public static void AnImportWhoseKeysDoNotReadBack_KeepsThePlainFile()
+        {
+            using (var s = new KeyScene())
+            {
+                var here = s.LockedPath;
+                var elsewhere = Path.Combine(s.Dir, "moved", "api-keys.locked.json");
+                var whole = new UTF8Encoding(false).GetBytes(Locked.Json("deepl", Locked.Lock("deepl-test-D1")));
+                s.WriteLockedBytes(whole.Take(whole.Length - 10).ToArray());   // damaged, so core logs before it writes
+                s.WritePlain(Locked.Json("claude", K1));
+                var plainBefore = s.PlainBytes();
+
+                // Core logs the set-aside just before it writes the locked file. From
+                // that moment the locked file is somewhere else.
+                var sceneLog = ApiKeyStore.Log;
+                ApiKeyStore.Log = m =>
+                {
+                    sceneLog(m);
+                    if (m.Contains("was damaged and has been set aside")) ApiKeyStore.RedirectLockedFile(elsewhere);
+                };
+
+                var import = ApiKeyStore.ImportPlainFile();
+                ApiKeyStore.Log = sceneLog;
+                Assert.Equal(elsewhere, ApiKeyStore.LockedFilePath, "the locked file did move during the import");
+                Assert.Equal(K1, Locked.Unlock(here, "claude"), "and the write itself had gone through");
+
+                Assert.True(import.Failed, "reported as failed");
+                Assert.Equal(0, import.Imported, "nothing counted as imported");
+                Assert.True(import.Notice.StartsWith(M5(s.PlainPath, "the Anthropic key did not read back from the locked key file"), StringComparison.Ordinal),
+                    "M5, naming the key: " + import.Notice);
+                Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), "the plain file is left byte for byte");
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "and its key is still read from it");
+
+                var next = ApiKeyStore.ImportPlainFile();
+                Assert.True(!next.Failed && !File.Exists(s.PlainPath), "the next start locks it where the locked file now is, and removes the plain file");
+                Assert.Equal(K1, Locked.Unlock(elsewhere, "claude"), "locked there");
+                Assert.True(!s.LoggedAny(K1), "no key in the log");
+            }
+        }
+
+        /// <summary>
+        /// The delete fails - here a read-only file, as a company might hand one
+        /// out. The keys are locked already, so nothing is lost: they read from the
+        /// locked file, the file is reported, and the delete is tried again at the
+        /// next start. Saves go on working past a file that cannot be changed,
+        /// except one that the file would undo at the next start.
+        /// </summary>
+        public static void APlainFileThatCannotBeDeleted_IsReported_AndRetriedAtTheNextStart()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                var plainBefore = s.PlainBytes();
+                File.SetAttributes(s.PlainPath, FileAttributes.ReadOnly);
+                try
+                {
+                    var import = ApiKeyStore.ImportPlainFile();
+                    Assert.True(import.Failed, "reported: the file is still there");
+                    Assert.Equal(2, import.Imported, "but both keys are locked");
+                    Assert.True(import.Notice.StartsWith("Your API keys from " + s.PlainPath + " are locked to this computer, but the file could not be removed (", StringComparison.Ordinal)
+                        && import.Notice.EndsWith("). Supervertaler tries again at its next start; you can also delete the file yourself.", StringComparison.Ordinal),
+                        "the user is told which file, and what happens next: " + import.Notice);
+                    Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), "the file is as it was");
+                    Assert.Equal(K1, s.Unlocked("claude"), "claude locked");
+                    Assert.Equal("sk-test-O1", s.Unlocked("openai"), "openai locked");
+                    Assert.Equal(K1, ApiKeyStore.Get("claude"), "and read");
+
+                    Assert.True(ApiKeyStore.Set("gemini", "AIza-test-G1"), "a key the file does not mention saves as usual");
+                    Assert.True(ApiKeyStore.Set("claude", K1), "so does a dialog's OK with the same key");
+                    Assert.True(!ApiKeyStore.Set("claude", K2), "a different key is refused: the next start would lock the file's key over it");
+                    Assert.True(s.LoggedAny("claude key was not saved") && s.LoggedAny(s.PlainPath), "and the log says which file is in the way: " + s.Log());
+                    Assert.Equal(K1, ApiKeyStore.Get("claude"), "the key that worked still does");
+                    Assert.True(!ApiKeyStore.Set("claude", ""), "nor can it be removed while the file would bring it back");
+
+                    var again = ApiKeyStore.ImportPlainFile();
+                    Assert.True(again.Failed, "the next start tries again, and says so again");
+                    Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), "still nothing lost");
+                }
+                finally
+                {
+                    File.SetAttributes(s.PlainPath, FileAttributes.Normal);
+                }
+
+                var last = ApiKeyStore.ImportPlainFile();
+                Assert.True(!last.Failed && !File.Exists(s.PlainPath), "once it can be deleted, it is");
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "claude still there");
+                Assert.Equal("AIza-test-G1", ApiKeyStore.Get("gemini"), "and the key saved meanwhile");
+                Assert.True(!s.LoggedAny(K1) && !s.LoggedAny(K2), "no key in the log");
+            }
+        }
+
+        /// <summary>
+        /// The plain file held by another program for longer than the import waits
+        /// - a sync tool, a scanner. Nothing is imported, nothing is deleted, the
+        /// report is M5, and the next start does it.
+        /// </summary>
+        public static void APlainFileHeldByAnotherProgram_IsLeftForTheNextStart()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1)));
+                s.WritePlain(Locked.Json("claude", K2));
+                var lockedBefore = s.LockedBytes();
+
+                using (new FileStream(s.PlainPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    var import = ApiKeyStore.ImportPlainFile();
+                    Assert.True(import.Failed && import.Imported == 0, "nothing imported");
+                    Assert.True(import.Notice.StartsWith("Your API keys in " + s.PlainPath + " could not be locked to this computer (the file could not be opened: ", StringComparison.Ordinal),
+                        "M5, with why: " + import.Notice);
+                    Assert.True(KeyScene.Same(lockedBefore, s.LockedBytes()), "the locked file untouched");
+                    Assert.Equal(K1, ApiKeyStore.Get("claude"), "the locked key still reads");
+                    Assert.True(!ApiKeyStore.Set("claude", "sk-ant-test-K3"), "a save of that key is refused: the held file may hold another");
+                }
+                Assert.True(File.Exists(s.PlainPath), "the plain file is still there");
+
+                Assert.True(!ApiKeyStore.ImportPlainFile().Failed, "the next start imports it");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "and its key is the one used");
+            }
+        }
+
+        /// <summary>
+        /// A save while a plain file is still there - its import failed, or a
+        /// product not yet updated wrote it. The key is locked and taken out of the
+        /// plain file, so the next import cannot lock the older one over it; the
+        /// plain file's other keys stay for the import. Nothing is ever added to it.
+        /// </summary>
+        public static void ASave_TakesItsKeyOutOfAPlainFileThatIsStillThere()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "read from the plain file meanwhile");
+
+                Assert.True(ApiKeyStore.Set("claude", K2), "saved");
+                Assert.Equal(K2, s.Unlocked("claude"), "locked");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "read");
+                var plain = ApiKeyStore.Load();
+                Assert.True(!plain.ContainsKey("claude"), "the older key is out of the plain file");
+                Assert.Equal("sk-test-O1", plain["openai"], "its other key is still there");
+                Assert.True(!File.ReadAllText(s.PlainPath).Contains(K2), "the new key was not written to it");
+
+                Assert.True(ApiKeyStore.Set("gemini", "AIza-test-G1"), "a key the plain file never had");
+                Assert.True(!ApiKeyStore.Load().ContainsKey("gemini"), "is not added to it");
+
+                Assert.True(ApiKeyStore.Set("openai", ""), "a key removed");
+                Assert.Equal(ApiKeyStatus.Absent, ApiKeyStore.Status("openai"), "is gone from both, not read back from the plain file");
+
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(!import.Failed && import.Imported == 0 && import.Notice == null, "the keyless file that is left is removed without a word");
+                Assert.True(!File.Exists(s.PlainPath), "gone");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "the saved key stands");
+                Assert.Equal(0, Directory.GetFiles(Path.GetDirectoryName(s.PlainPath)).Length, "nothing left in the settings folder");
             }
         }
 
@@ -276,7 +648,8 @@ namespace Supervertaler.Core.Tests
         /// <summary>
         /// Design note §8, test 6, second half: a temporary file abandoned by a killed
         /// writer is swept at the next write once it is old enough to be nobody's; a
-        /// young one is left; the real file is intact.
+        /// young one is left; the real file is intact. Beside the plain file such a
+        /// file holds plain keys, so the import sweeps there too.
         /// </summary>
         public static void AnAbandonedTemporaryFile_IsSwept_AndTheFileIsIntact()
         {
@@ -295,13 +668,27 @@ namespace Supervertaler.Core.Tests
                 Assert.True(File.Exists(young), "a young one left: it could be a write in progress");
                 Assert.Equal(K1, s.Unlocked("claude"), "the key still there");
                 Assert.Equal("sk-test-O1", s.Unlocked("openai"), "and the new one");
+
+                // Left by a product that was killed while it still wrote the plain file.
+                s.WritePlain(Locked.Json("gemini", "AIza-test-G1"));
+                var oldPlain = s.PlainPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                var youngPlain = s.PlainPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(oldPlain, Locked.Json("claude", K2));
+                File.WriteAllText(youngPlain, Locked.Json("claude", K2));
+                File.SetLastWriteTimeUtc(oldPlain, DateTime.UtcNow.AddMinutes(-10));
+
+                Assert.True(!ApiKeyStore.ImportPlainFile().Failed, "the import");
+                Assert.True(!File.Exists(oldPlain), "an abandoned plain temporary file is swept: it held a plain key");
+                Assert.True(File.Exists(youngPlain), "a young one is left: an older product could be writing it");
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "and a temporary file's key is never imported");
             }
         }
 
         /// <summary>
         /// Design note §8, test 7: entries core does not know - Sidekick's DeepL key,
         /// Workbench's profiles, written by another product's JSON writer with escapes
-        /// - are still there after core rewrites the file, ids spelt as they were.
+        /// - are still there after core rewrites the file, by a save or by an import,
+        /// ids spelt as they were.
         /// </summary>
         public static void UnknownEntriesSurviveACoreRewrite()
         {
@@ -316,12 +703,16 @@ namespace Supervertaler.Core.Tests
                     + "\"Workbench:Custom_OpenAI:Acm\\u00e9 \\u00dcber\": \"" + w2 + "\"}");
 
                 Assert.True(ApiKeyStore.Set("claude", K1), "core saves a key");
+                s.WritePlain(Locked.Json("openai", "sk-test-O1"));
+                Assert.True(!ApiKeyStore.ImportPlainFile().Failed, "and imports one");
+
                 var entries = s.LockedEntries();
                 Assert.Equal(d, entries["deepl"], "Sidekick's key kept");
                 Assert.Equal(w1, entries["workbench:custom_openai:Acme server"], "a Workbench profile's key kept");
                 Assert.Equal(w2, entries["Workbench:Custom_OpenAI:Acm\u00e9 \u00dcber"], "one with escapes, kept and spelt as it was");
                 Assert.True(!entries.ContainsKey("_future"), "ids starting with _ are not keys");
                 Assert.Equal(K1, s.Unlocked("claude"), "and core's own");
+                Assert.Equal("sk-test-O1", s.Unlocked("openai"), "and the imported one");
 
                 Assert.Equal("sk-test-W1", ApiKeyStore.Get("WORKBENCH:custom_openai:acme server"), "ids are case-insensitive");
             }
@@ -340,13 +731,13 @@ namespace Supervertaler.Core.Tests
                 Assert.Equal("trados:custom_openai:Acme EU server2", id, "the id");
 
                 Assert.True(ApiKeyStore.Set(id, "sk-test-acme"), "saved");
-                Assert.True(!File.Exists(s.PlainPath), "not in the shared plain file");
+                Assert.True(!File.Exists(s.PlainPath), "no plain file");
                 Assert.Equal("sk-test-acme", s.Unlocked(id), "in the locked file, spelt as given");
                 Assert.Equal("sk-test-acme", ApiKeyStore.Get(id), "read back");
 
                 s.WritePlain(Locked.Json("claude", K1));
-                ApiKeyStore.SyncLocked();
-                Assert.Equal("sk-test-acme", s.Unlocked(id), "the sync leaves it alone");
+                ApiKeyStore.ImportPlainFile();
+                Assert.Equal("sk-test-acme", s.Unlocked(id), "the import leaves it alone");
 
                 Assert.True(ApiKeyStore.Set(id, ""), "removed");
                 Assert.True(!s.LockedEntries().ContainsKey(id), "gone");
@@ -360,8 +751,8 @@ namespace Supervertaler.Core.Tests
         /// <summary>
         /// Design note §8, test 9: with the shared key unreadable, ResolveApiKey hands
         /// out no key at all - not a blank one, and not the plugin's own older copy -
-        /// and says why with M2. (Only paths that stop at the shared store are tested:
-        /// a key absent everywhere falls through to the user's real Workbench settings.)
+        /// and says why with M2. And since step 2 it ends at the plugin's own keys:
+        /// Workbench's plain settings file is no longer a place core looks.
         /// </summary>
         public static void NoBlankOrOlderKeyReachesAProvider()
         {
@@ -374,32 +765,58 @@ namespace Supervertaler.Core.Tests
                 Assert.Equal(M2, problem, "M2 instead");
                 Assert.Equal(null, LlmClient.ResolveApiKey("claude", local), "the old overload: null too, never blank, never the plugin's copy");
 
+                // A plain file somebody has put there since is the newer key.
                 s.WritePlain(Locked.Json("claude", K2));
-                Assert.Equal(K2, LlmClient.ResolveApiKey("claude", local, Place, out problem), "the plain file decides in step 1");
+                Assert.Equal(K2, LlmClient.ResolveApiKey("claude", local, Place, out problem), "a plain file not yet imported supplies it");
                 Assert.Equal(null, problem, "nothing to say");
+            }
+
+            using (var s = new KeyScene())
+            {
+                // No shared key at all: the plugin's own copy, where there is one...
+                Assert.Equal(K1, LlmClient.ResolveApiKey("claude", new AiApiKeys { Claude = K1 }, Place, out var problem), "the plugin's own key");
+                Assert.Equal(null, problem, "nothing to say");
+
+                // ...and otherwise nothing. Before step 2 this fell through to
+                // Workbench's settings.json, found through the user's real config.json.
+                Directory.CreateDirectory(Path.Combine(s.Dir, "workbench", "settings"));
+                File.WriteAllText(Path.Combine(s.Dir, "workbench", "settings", "settings.json"), "{\"api_keys\": {\"openai\": \"sk-test-workbench\", \"claude\": \"" + K2 + "\"}}");
+                File.WriteAllText(Path.Combine(s.Dir, "settings.json"), "{\"api_keys\": {\"claude\": \"" + K2 + "\"}}");
+                Assert.Equal(null, LlmClient.ResolveApiKey("claude", new AiApiKeys(), Place, out problem), "no key anywhere core looks");
+                Assert.Equal("No API key set for Anthropic. Add one in AI Settings.", problem, "and it says so");
+                Assert.Equal(null, LlmClient.ResolveApiKey("openai", null, Place, out problem), "nor for another provider");
+                Assert.Equal("No API key set for OpenAI. Add one in AI Settings.", problem, "said the same way");
             }
         }
 
         /// <summary>
-        /// MigrateFrom fills the plain file from a product's own copies, never past a
-        /// key either file holds. Otherwise, after a step-2 product had imported and
-        /// removed the plain file, a step-1 start would put its older copy back in
-        /// the plain file - which step 1 reads first - and the sync would then lock
-        /// it over the newer key.
+        /// MigrateFrom moves a product's own copies into the locked file - never the
+        /// plain one - and never past a key either file holds: that one is the
+        /// newer, readable here or not.
         /// </summary>
-        public static void MigrateFrom_NeverBringsBackAnOlderKey()
+        public static void MigrateFrom_LocksAProductsOwnKeys_AndNeverBringsBackAnOlderOne()
         {
             using (var s = new KeyScene())
             {
                 s.WriteLocked(Locked.Json("claude", Locked.Lock(K2)));
-                var local = new AiApiKeys { Claude = K1, OpenAi = "sk-test-O1" };
+                var local = new AiApiKeys { Claude = K1, OpenAi = " sk-test-O1 ", Gemini = "" };
 
-                Assert.Equal(1, ApiKeyStore.MigrateFrom(local), "only the key neither file has");
-                Assert.True(!ApiKeyStore.Load().ContainsKey("claude"), "the older key is not put in the plain file");
+                Assert.Equal(1, ApiKeyStore.MigrateFrom(local), "only the key the locked file lacks");
+                Assert.True(!File.Exists(s.PlainPath), "nothing is written to a plain file");
                 Assert.Equal(K2, ApiKeyStore.Get("claude"), "the newer key still reads");
-                ApiKeyStore.SyncLocked();
-                Assert.Equal(K2, s.Unlocked("claude"), "and stays locked");
-                Assert.Equal("sk-test-O1", s.Unlocked("openai"), "the migrated one is locked by the sync");
+                Assert.Equal("sk-test-O1", s.Unlocked("openai"), "the migrated one is locked, trimmed");
+                Assert.Equal(ApiKeyStatus.Present, ApiKeyStore.Status("openai"), "and present, so the product may clear its copy");
+                Assert.Equal(0, ApiKeyStore.MigrateFrom(local), "a second start adds nothing");
+            }
+
+            using (var s = new KeyScene())
+            {
+                // A plain file not yet imported holds the newer key too.
+                s.WritePlain(Locked.Json("claude", K2));
+                Assert.Equal(1, ApiKeyStore.MigrateFrom(new AiApiKeys { Claude = K1, Grok = "xai-test-X1" }), "not past a key the plain file holds");
+                Assert.True(!s.LockedEntries().ContainsKey("claude"), "the older key is not locked");
+                Assert.Equal("xai-test-X1", s.Unlocked("grok"), "the other one is");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "the plain file's key is the one read");
             }
 
             using (var s = new KeyScene())
@@ -412,72 +829,81 @@ namespace Supervertaler.Core.Tests
             using (var s = new KeyScene())
             {
                 s.WriteLocked("{\"claude\": \"AQAA");
+                var before = s.LockedBytes();
                 Assert.Equal(0, ApiKeyStore.MigrateFrom(new AiApiKeys { Claude = K1, OpenAi = "sk-test-O1" }), "nothing past a damaged locked file");
-                Assert.True(!File.Exists(s.PlainPath), "the plain file not created");
+                Assert.True(KeyScene.Same(before, s.LockedBytes()), "which is left as it is");
+                Assert.True(!File.Exists(s.PlainPath), "and no plain file is created");
             }
         }
 
         /// <summary>
-        /// The rows of the design note's §5 table not already in the state table,
-        /// with products at different steps acting on the same files.
+        /// The rows of the design note's §5 table that involve a product still at
+        /// step 1, acted out on the same files: what it writes, and what a step-2
+        /// product then reads and does.
         /// </summary>
-        public static void MixedVersions_EachStepSeesTheOthersKeys()
+        public static void MixedVersions_Step2BesideAProductStillAtStep1()
         {
-            // Step 1 saves, step 0 reads: the plain file has it, in the form a
-            // step-0 product (and Sidekick's parser) reads.
-            using (var s = new KeyScene())
-            {
-                ApiKeyStore.Set("claude", K1);
-                Assert.Equal(K1, ApiKeyStore.Load()["claude"], "a whole-file read of the plain file sees it");
-                Assert.True(File.ReadAllText(s.PlainPath).Contains("\"claude\": \"" + K1 + "\""), "written as before");
-            }
-
-            // Step 1 saves after a step-2 import removed the plain file.
+            // "Step 1 saves after the import": it writes the plain file, then the
+            // locked one. Step 2 reads the locked file and sees the new key; its
+            // next start imports the plain file and deletes it again.
             using (var s = new KeyScene())
             {
                 s.WriteLocked(Locked.Json("claude", Locked.Lock(K1), "openai", Locked.Lock("sk-test-O1")));
-                Assert.True(ApiKeyStore.Set("claude", K2), "saved");
-                Assert.Equal(1, ApiKeyStore.Load().Count, "the plain file recreated with that one key");
-                Assert.Equal(K2, ApiKeyStore.Get("claude"), "read from the plain file");
-                Assert.Equal("sk-test-O1", ApiKeyStore.Get("openai"), "the rest from the locked file");
-                Assert.Equal(K2, s.Unlocked("claude"), "and step 2, reading the locked file, sees the new key too");
+                s.WritePlain(Locked.Json("claude", K2));                                                         // step 1: plain...
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K2), "openai", Locked.Lock("sk-test-O1")));      // ...then locked
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "step 2 sees the key step 1 saved");
+                Assert.Equal("sk-test-O1", ApiKeyStore.Get("openai"), "and the rest");
+                Assert.True(!ApiKeyStore.ImportPlainFile().Failed && !File.Exists(s.PlainPath), "the next start removes the plain file again");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "with the key unchanged");
             }
 
-            // Step 2 saves while a step-1 product's plain file exists: it removes the
-            // key from the plain file and locks the new one, and step 1 follows.
+            // A step-1 save that died between its two writes, or whose locked write
+            // failed: plain K2, locked K1. Until the next start step 2 reads the
+            // locked K1; the import then takes the plain file's K2.
             using (var s = new KeyScene())
             {
-                ApiKeyStore.Set("claude", K1);
-                ApiKeyStore.Set("openai", "sk-test-O1");
-                s.WritePlain(Locked.Json("openai", "sk-test-O1"));              // step 2: X out of the plain file...
-                s.WriteLocked(Locked.Json("claude", Locked.Lock(K2), "openai", Locked.Lock("sk-test-O1")));   // ...then locked
-                Assert.Equal(K2, ApiKeyStore.Get("claude"), "step 1 falls through to the locked file");
-                ApiKeyStore.SyncLocked();
-                Assert.Equal(K2, s.Unlocked("claude"), "and its sync does not undo the save");
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1)));
+                s.WritePlain(Locked.Json("claude", K2));
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "the locked key, until the next start");
+                ApiKeyStore.ImportPlainFile();
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "then the one step 1 saved");
             }
 
-            // Known and accepted (§5): a key deleted by hand or by a step-0 product
-            // during the step-1 months comes back from the locked file.
+            // "Step 2 saves while a step-1 product's plain file exists": the key is
+            // locked and taken out of the plain file, so a step-1 product - which
+            // reads the plain file first, else the locked one - follows.
             using (var s = new KeyScene())
             {
-                ApiKeyStore.Set("claude", K1);
-                s.WritePlain("{}");
-                Assert.Equal(K1, ApiKeyStore.Get("claude"), "comes back, by design");
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1), "openai", Locked.Lock("sk-test-O1")));
+                Assert.True(ApiKeyStore.Set("claude", K2), "step 2 saves");
+                var plain = ApiKeyStore.Load();
+                Assert.Equal(K2, plain.TryGetValue("claude", out var theirs) ? theirs : s.Unlocked("claude"), "what a step-1 product reads for that key");
+                Assert.Equal("sk-test-O1", plain["openai"], "and for the other");
+            }
+
+            // "Step 2 has imported, step 1 reads": nothing in the plain file, so it
+            // reads the locked file, in the form step 1 already reads.
+            using (var s = new KeyScene())
+            {
+                s.WritePlain(Locked.Json("claude", K1));
+                ApiKeyStore.ImportPlainFile();
+                Assert.Equal(0, ApiKeyStore.Load().Count, "the plain file has nothing");
+                Assert.Equal(K1, s.Unlocked("claude"), "the locked file has the key, locked as step 1 expects");
             }
         }
 
         /// <summary>
         /// The locked file held by another process for longer than a writer waits: a
-        /// read says it could not be opened (not "no key"), a save still counts
-        /// because the plain file decides, a removal does not - the key would still
-        /// be read - and the next sync catches up.
+        /// read says it could not be opened (not "no key"), and neither a save nor a
+        /// removal counts - the locked file decides, and no plain file is written
+        /// in its place.
         /// </summary>
         public static void ALockedFileHeldByAnotherProcess()
         {
             using (var s = new KeyScene())
             {
                 ApiKeyStore.Set("claude", K1);
-                File.Delete(s.PlainPath);
 
                 using (new FileStream(s.LockedPath, FileMode.Open, FileAccess.Read, FileShare.None))
                 {
@@ -485,15 +911,14 @@ namespace Supervertaler.Core.Tests
                     Assert.Equal("Can't use your Anthropic key \u2013 the file holding your locked API keys could not be opened: "
                         + s.LockedPath + ". Try again in a moment.", ApiKeyStore.MissingKeyMessage("claude", Place), "says so");
 
-                    Assert.True(ApiKeyStore.Set("openai", "sk-test-O1"), "a save still counts: the plain file decides");
-                    Assert.True(s.LoggedAny("openai key is saved in api-keys.json but not yet locked"), "and the gap is logged: " + s.Log());
-                    Assert.True(!ApiKeyStore.Set("claude", ""), "a removal does not: the locked key would still be read");
+                    Assert.True(!ApiKeyStore.Set("openai", "sk-test-O1"), "a save does not count");
+                    Assert.True(!ApiKeyStore.Set("claude", ""), "nor a removal");
+                    Assert.True(!File.Exists(s.PlainPath), "and nothing is written to a plain file instead");
                 }
 
-                var sync = ApiKeyStore.SyncLocked();
-                Assert.Equal(1, sync.Locked, "the sync catches up");
-                Assert.Equal("sk-test-O1", s.Unlocked("openai"), "locked now");
-                Assert.Equal(K1, ApiKeyStore.Get("claude"), "the key whose removal failed is still there, as reported");
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "the key is still there");
+                Assert.Equal(ApiKeyStatus.Absent, ApiKeyStore.Status("openai"), "the save that failed left nothing behind");
+                Assert.True(ApiKeyStore.Set("openai", "sk-test-O1"), "and goes through when tried again");
             }
         }
 
@@ -522,10 +947,12 @@ namespace Supervertaler.Core.Tests
 
         /// <summary>
         /// The design note guessed about a millisecond to unlock one key. Measured
-        /// here and printed: one unlock, one whole lookup from a locked file of
-        /// fifteen keys, and a start-up sync of fifteen keys with nothing to change.
+        /// here and printed, with what step 2 costs: a start with no plain file (the
+        /// everyday case), one whole lookup from a locked file of fifteen keys, an
+        /// import of fifteen keys, and - a hundred times any real file - an import
+        /// of 1,500, which must still be correct and quick.
         /// </summary>
-        public static void OneUnlockTakesAboutAMillisecond()
+        public static void Step2Costs_MeasuredAt15Keys_AndAt1500()
         {
             var blob = DpapiSecret.Protect("sk-ant-test-Timing-PROJ-001");
             DpapiSecret.TryUnprotect(blob, out _, out _);
@@ -535,21 +962,28 @@ namespace Supervertaler.Core.Tests
                 Assert.True(DpapiSecret.TryUnprotect(blob, out _, out _), "unlocked");
             var unlockMs = clock.Elapsed.TotalMilliseconds / unlocks;
 
-            double lookupMs, syncMs;
-            using (var s = new KeyScene())
+            string[] Pairs(int n)
             {
                 var pairs = new List<string>();
-                for (int i = 0; i < 15; i++) { pairs.Add(i == 0 ? "claude" : "provider" + i); pairs.Add("sk-test-" + i + "-" + new string('k', 100)); }
-                s.WritePlain(Locked.Json(pairs.ToArray()));
-                ApiKeyStore.SyncLocked();
+                for (int i = 0; i < n; i++) { pairs.Add(i == 0 ? "claude" : "provider" + i); pairs.Add("sk-test-" + i + "-" + new string('k', 100)); }
+                return pairs.ToArray();
+            }
 
-                const int syncs = 10;
+            double lookupMs, importMs, nothingMs, bigMs;
+            using (var s = new KeyScene())
+            {
+                s.WritePlain(Locked.Json(Pairs(15)));
                 clock.Restart();
-                for (int i = 0; i < syncs; i++)
-                    Assert.Equal(0, ApiKeyStore.SyncLocked().Locked, "nothing to change");
-                syncMs = clock.Elapsed.TotalMilliseconds / syncs;
+                var import = ApiKeyStore.ImportPlainFile();
+                importMs = clock.Elapsed.TotalMilliseconds;
+                Assert.True(!import.Failed && import.Imported == 15, "fifteen keys imported");
 
-                File.Delete(s.PlainPath);
+                const int starts = 50;
+                clock.Restart();
+                for (int i = 0; i < starts; i++)
+                    Assert.True(ApiKeyStore.ImportPlainFile().Notice == null, "nothing to import");
+                nothingMs = clock.Elapsed.TotalMilliseconds / starts;
+
                 const int lookups = 100;
                 clock.Restart();
                 for (int i = 0; i < lookups; i++)
@@ -557,7 +991,29 @@ namespace Supervertaler.Core.Tests
                 lookupMs = clock.Elapsed.TotalMilliseconds / lookups;
             }
 
-            Console.WriteLine($"      one unlock {unlockMs:F3} ms; one lookup from the locked file {lookupMs:F2} ms; a 15-key sync with nothing to change {syncMs:F1} ms");
+            using (var s = new KeyScene())
+            {
+                const int many = 1500;
+                var pairs = Pairs(many);
+                s.WriteLocked(Locked.Json("deepl", Locked.Lock("deepl-test-D1")));
+                s.WritePlain(Locked.Json(pairs));
+                clock.Restart();
+                var import = ApiKeyStore.ImportPlainFile();
+                bigMs = clock.Elapsed.TotalMilliseconds;
+                Assert.True(!import.Failed, "1,500 keys imported: " + import.Notice);
+                Assert.Equal(many, import.Imported, "every one counted");
+                Assert.True(!File.Exists(s.PlainPath), "and the plain file removed");
+
+                var entries = s.LockedEntries();
+                for (int i = 0; i < pairs.Length; i += 2)
+                    Assert.True(entries.TryGetValue(pairs[i], out var locked) && DpapiSecret.TryUnprotect(locked, out var key, out _) && key == pairs[i + 1],
+                        "key " + pairs[i] + " reads back");
+                Assert.Equal("deepl-test-D1", s.Unlocked("deepl"), "the key that was there is kept");
+                Assert.True(bigMs < 30000, "an import of 1,500 keys took " + bigMs + " ms");
+            }
+
+            Console.WriteLine($"      one unlock {unlockMs:F3} ms; one lookup from the locked file {lookupMs:F2} ms; a start with no plain file {nothingMs:F3} ms; "
+                + $"an import of 15 keys {importMs:F1} ms; of 1,500 keys {bigMs:F0} ms");
             Assert.True(unlockMs < 20, "an unlock takes " + unlockMs + " ms");
         }
 

@@ -28,49 +28,59 @@ namespace Supervertaler.Core
         Unreadable,
     }
 
-    /// <summary>What <see cref="ApiKeyStore.SyncLocked"/> did.</summary>
-    public sealed class LockedKeySync
+    /// <summary>What <see cref="ApiKeyStore.ImportPlainFile"/> did.</summary>
+    public sealed class PlainKeyImport
     {
-        /// <summary>Keys copied into the locked file: added, or replacing a different or unreadable one.</summary>
-        public int Locked { get; internal set; }
+        /// <summary>
+        /// Keys taken from the plain file: each one locked to this Windows account
+        /// and read back from the locked file. Counted whether or not the plain
+        /// file could then be removed.
+        /// </summary>
+        public int Imported { get; internal set; }
 
         /// <summary>
-        /// A key could not be locked, or the locked file not written. Nothing was
-        /// removed, reads still take the plain file, and the next start tries again.
+        /// The plain file is still there: a key could not be locked or did not read
+        /// back, the file is not a valid key file, or it could not be deleted. No
+        /// key was lost - a key the locked file lacks is still read from the plain
+        /// file - and the next start tries again.
         /// </summary>
         public bool Failed { get; internal set; }
 
         /// <summary>
-        /// For the settings window's status line when a damaged locked file was set
-        /// aside (design note §7, M6); otherwise null. Already logged.
+        /// For the settings window's status line and the log, never a pop-up
+        /// (design note §7): M4 after an import, M5 when it failed, M6 when a
+        /// damaged locked file was set aside on the way; null when there was
+        /// nothing to import. Already logged.
         /// </summary>
         public string Notice { get; internal set; }
     }
 
     /// <summary>
-    /// The API keys every Supervertaler product shares (Trados #108), kept in two
-    /// files during step 1 of docs/design/api-key-protection.md.
+    /// The API keys every Supervertaler product shares (Trados #108), as step 2 of
+    /// docs/design/api-key-protection.md keeps them: locked to the Windows account,
+    /// outside the data folder.
+    ///
+    /// <para><b>The locked file</b>, <see cref="LockedFilePath"/>: one entry per
+    /// provider, each value locked by Windows to this Windows account (the contract
+    /// every product keeps is on <see cref="DpapiSecret.Protect"/>), kept in the
+    /// user's profile. A copy of it opens for no other account. Every save goes
+    /// here and nowhere else.</para>
     ///
     /// <para><b>The plain file</b>, <c>&lt;data root&gt;\settings\api-keys.json</c>:
-    /// one key per provider in clear text, hand-editable, read by Trados, memoQ and
-    /// Sidekick (with its own parser). The data folder it sits in is portable -
-    /// synced, backed up, copied whole - and every key in it travels with it. It is
-    /// still written exactly as before, only so that products not yet updated keep
-    /// working; step 2 imports it into the locked file and removes it.</para>
+    /// keys in clear text, in a data folder that is synced, backed up and copied
+    /// whole. Core no longer creates it or writes a key into it. It is only
+    /// something to import: left by an earlier version, written by a product not
+    /// yet updated, handed out by a company, or typed by hand.
+    /// <see cref="ImportPlainFile"/>, at start-up, locks every key in it, reads each
+    /// one back from the locked file, and only then deletes it.</para>
     ///
-    /// <para><b>The locked file</b>, <see cref="LockedFilePath"/>: the same ids, each
-    /// value locked by Windows to this Windows account (the contract every product
-    /// keeps is on <see cref="DpapiSecret.Protect"/>), kept in the user's profile,
-    /// outside the data folder. A copy of it opens for no other account.</para>
-    ///
-    /// <para><b>Step 1</b> (§5): a read takes the plain file's key when it has one,
-    /// else the locked file's; a save writes the plain file, then the locked one; and
-    /// <see cref="SyncLocked"/>, at start-up, copies the plain keys into the locked
-    /// file - adding and replacing, never removing, so a damaged or half-written
-    /// plain file cannot empty it. Always the plain file first: one order everywhere
-    /// means no two products wait on each other, and a crash between the two writes
-    /// leaves the plain file the newer one, which reads take and the next sync
-    /// copies.</para>
+    /// <para><b>Step 2</b> (§5): a read takes the locked file's key when this
+    /// account can unlock one, else the plain file's - so a key whose import has
+    /// not happened yet, or failed, still works. A save holds the plain file (when
+    /// there is one), locks the key, and then takes that key out of the plain file,
+    /// so the next import cannot put an older one back. Always the plain file
+    /// first, then the locked file: one order everywhere means no two products wait
+    /// on each other.</para>
     ///
     /// <para><b>Three answers, not two</b> (<see cref="ApiKeyStatus"/>). A key this
     /// account cannot unlock is reported by name, with what to do. It is never shown
@@ -128,9 +138,9 @@ namespace Supervertaler.Core
         ///
         /// <para>Redirecting the data root (<see cref="SupervertalerPaths.Set"/>) does
         /// not move this file: it is in the profile, not the data folder. A test or
-        /// harness that saves a key or runs <see cref="SyncLocked"/> must redirect
-        /// both, or it writes the user's own locked file - and the sync replaces
-        /// entries there with the test's keys.</para>
+        /// harness that saves a key or runs <see cref="ImportPlainFile"/> must
+        /// redirect both, or it writes the user's own locked file - and the import
+        /// replaces entries there with the test's keys.</para>
         /// </summary>
         internal static void RedirectLockedFile(string path) => _lockedFileRedirect = path;
 
@@ -195,7 +205,7 @@ namespace Supervertaler.Core
             return found.Status == ApiKeyStatus.Present ? found.Key : null;
         }
 
-        /// <summary>Present, absent or unreadable, by the step-1 read rule. Never throws.</summary>
+        /// <summary>Present, absent or unreadable, by the step-2 read rule. Never throws.</summary>
         public static ApiKeyStatus Status(string providerKey) => Find(providerKey).Status;
 
         /// <summary>
@@ -289,20 +299,27 @@ namespace Supervertaler.Core
                 var id = Id(providerKey);
                 if (string.IsNullOrWhiteSpace(id)) return default(Found);
 
-                // Step 1: the plain file decides whenever it has the key.
-                if (!IsPrivate(id) && Load().TryGetValue(id, out var plain) && !string.IsNullOrWhiteSpace(plain))
-                    return new Found { Status = ApiKeyStatus.Present, Key = plain };
-
+                // Step 2: the locked file decides whenever this account can unlock its key.
                 var path = LockedFilePath;
                 var read = ReadLocked(path);
+                string blob = null;
+                var error = 0;
+                var entry = read.Why == Problem.None && read.Map.TryGetValue(id, out blob) && !string.IsNullOrWhiteSpace(blob);
+                if (entry && DpapiSecret.TryUnprotect(blob, out var key, out error))
+                {
+                    if (!string.IsNullOrEmpty(key)) return new Found { Status = ApiKeyStatus.Present, Key = key };
+                    entry = false;   // unlocks to nothing: no key
+                }
+
+                // Otherwise a plain file that is still there: one the import has not
+                // taken yet, or could not. Whoever put it there meant it to be used.
+                if (!IsPrivate(id) && Load().TryGetValue(id, out var plain) && !string.IsNullOrWhiteSpace(plain))
+                    return new Found { Status = ApiKeyStatus.Present, Key = plain.Trim() };
+
                 if (read.Why != Problem.None)
                     return new Found { Status = ApiKeyStatus.Unreadable, Why = read.Why, File = path };
-
-                if (!read.Map.TryGetValue(id, out var blob) || string.IsNullOrWhiteSpace(blob))
+                if (!entry)
                     return default(Found);
-
-                if (DpapiSecret.TryUnprotect(blob, out var key, out var error))
-                    return string.IsNullOrEmpty(key) ? default(Found) : new Found { Status = ApiKeyStatus.Present, Key = key };
 
                 Say(Path.GetFileName(path) + ": the " + id + " key cannot be unlocked by this Windows account ("
                     + (error == 0 ? "not base64" : "Windows error 0x" + error.ToString("X8", CultureInfo.InvariantCulture)) + ").");
@@ -362,7 +379,7 @@ namespace Supervertaler.Core
         // ─── Writing ─────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Saves one key (empty removes it): the plain file, then the locked file.
+        /// Saves one key (empty removes it) in the locked file - and nowhere else.
         /// Returns false only when the save did not take.
         ///
         /// <para>A key already stored with this exact value needs no write, and that
@@ -370,12 +387,14 @@ namespace Supervertaler.Core
         /// saves every field whether or not it was touched. Reporting it as a
         /// failure made memoQ believe every ordinary OK had failed to save.</para>
         ///
-        /// <para>In step 1 the plain file decides, so a key written there is saved
-        /// even if the locked write fails: that is logged, and the next start's
-        /// <see cref="SyncLocked"/> repeats it. A removal needs both files, because a
-        /// key left in the locked file would still be read. A private id
-        /// (<see cref="PrivateId"/>) is in the locked file only, so that write
-        /// decides.</para>
+        /// <para>A plain file that is still there - its import has not happened yet
+        /// or failed, or a product not yet updated wrote it - is held while the key
+        /// is locked, and the saved key is then taken out of it. Left in, the next
+        /// start's <see cref="ImportPlainFile"/> would lock the older key over the
+        /// one just saved. The locked file is written first: if that fails, the
+        /// plain file is untouched and its key is still read, so a save that fails
+        /// never costs the user a key that worked. A private id
+        /// (<see cref="PrivateId"/>) was never in the plain file.</para>
         ///
         /// <para>An empty save never removes a key this account cannot unlock. The
         /// user was never shown that key - its box was empty - and a dialog saves
@@ -386,26 +405,45 @@ namespace Supervertaler.Core
             var id = Id(providerKey);
             if (string.IsNullOrWhiteSpace(id)) return false;
             var wanted = string.IsNullOrWhiteSpace(key) ? null : key.Trim();
-            var shared = !IsPrivate(id);
 
-            if (shared)
+            var plainPath = FilePath;
+            if (IsPrivate(id) || string.IsNullOrEmpty(plainPath))
+                return SetLocked(id, wanted);
+
+            var held = false;       // there is a plain file, and this save held it
+            var lockedDone = false;
+            var plain = UpdateFile(plainPath, false, false, map =>
             {
-                var plain = Update(map =>
-                {
-                    if (wanted == null) return map.Remove(id);
-                    if (map.TryGetValue(id, out var have) && have == wanted) return false;
-                    map[id] = wanted;
-                    return true;
-                });
-                if (plain == null) return false;
+                held = true;
+                lockedDone = SetLocked(id, wanted);
+                return lockedDone && map.Remove(id);
+            }, out _);
+
+            if (held)
+            {
+                if (lockedDone && plain == null)
+                    Say("The " + id + " key is saved, but the older one could not be taken out of "
+                        + Path.GetFileName(plainPath) + ". Save it again, or the next start puts the older one back.");
+                return lockedDone && plain != null;
             }
 
-            if (SetLocked(id, wanted)) return true;
-            if (!shared || wanted == null) return false;
+            if (plain == null)
+            {
+                // The plain file is there but cannot be changed: read-only (a key
+                // file a company handed out), or in use. If it has nothing else to
+                // say about this key, the save can go past it. If it holds another
+                // key for this provider, the next start's import would put that one
+                // back over this save, so the save is refused; nothing has changed.
+                if (TryLoad(out var there)
+                    && (!there.TryGetValue(id, out var theirs) || (wanted != null && (theirs ?? "").Trim() == wanted)))
+                    return SetLocked(id, wanted);
 
-            Say("The " + id + " key is saved in " + Path.GetFileName(FilePath)
-                + " but not yet locked to this computer; the next start locks it.");
-            return true;
+                Say("The " + id + " key was not saved: " + plainPath + " holds another key for it and could not be changed"
+                    + " (read-only, or in use). Delete that file, or take the key out of it, and save again.");
+                return false;
+            }
+
+            return SetLocked(id, wanted);   // no plain file: the ordinary case
         }
 
         /// <summary>The locked half of <see cref="Set"/>: true when the locked file now says what was asked.</summary>
@@ -433,12 +471,13 @@ namespace Supervertaler.Core
 
         /// <summary>
         /// Adds every non-empty key from a product's own settings that neither file
-        /// has yet, to the plain file; <see cref="SyncLocked"/> then locks it. Never
-        /// overwrites: once either file holds a key for a provider - readable here or
-        /// not - that one is the newer. Without that, a product's old copy would be
-        /// put back in the plain file after another product had replaced the key in
-        /// the locked file only, and step 1 reads the plain file first. Returns how
-        /// many were added.
+        /// has yet, to the locked file. Never overwrites: once either file holds a
+        /// key for a provider - readable here or not - that one is the newer. Returns
+        /// how many were added.
+        ///
+        /// <para>A product may clear its own copy of a key once
+        /// <see cref="Status"/> says that key is present here. Call it after
+        /// <see cref="ImportPlainFile"/>.</para>
         /// </summary>
         public static int MigrateFrom(AiApiKeys local)
         {
@@ -447,19 +486,21 @@ namespace Supervertaler.Core
             // A locked file this account cannot read may hold newer keys than the
             // product's own copies, so nothing is migrated past it: the user is told
             // the key cannot be read, rather than handed an older one.
-            var locked = ReadLocked(LockedFilePath);
-            if (locked.Why != Problem.None) return 0;
+            if (ReadLocked(LockedFilePath).Why != Problem.None) return 0;
 
+            var plain = Load();
             int added = 0;
-            Update(map =>
+            var written = UpdateLocked(map =>
             {
                 added = 0;
                 void Take(string provider, string key)
                 {
                     if (string.IsNullOrWhiteSpace(key)) return;
-                    if (map.TryGetValue(provider, out var have) && !string.IsNullOrWhiteSpace(have)) return;
-                    if (locked.Map.ContainsKey(provider)) return;
-                    map[provider] = key.Trim(); added++;
+                    if (map.ContainsKey(provider)) return;
+                    if (plain.TryGetValue(provider, out var have) && !string.IsNullOrWhiteSpace(have)) return;
+                    var sealedKey = DpapiSecret.Protect(key.Trim());
+                    if (sealedKey.Length == 0) { Say("Windows would not lock the " + provider + " key."); return; }
+                    map[provider] = sealedKey; added++;
                 }
                 Take(LlmModels.ProviderOpenAi, local.OpenAi);
                 Take(LlmModels.ProviderClaude, local.Claude);
@@ -469,98 +510,240 @@ namespace Supervertaler.Core
                 Take(LlmModels.ProviderDeepSeek, local.DeepSeek);
                 Take(LlmModels.ProviderOpenRouter, local.OpenRouter);
                 return added > 0;
-            });
-            return added;
+            }, out _);
+            return written == true ? added : 0;
         }
 
         /// <summary>
-        /// The step-1 start-up sync (§5): every key in the plain file is copied into
-        /// the locked file where that lacks it or holds something else - a different
-        /// key, or one this account cannot unlock. It adds and replaces, never
-        /// removes, so a damaged, empty or half-written plain file cannot empty the
-        /// locked one.
+        /// The step-2 start-up import (§5). Every key in the plain file is locked to
+        /// this Windows account, replacing what the locked file holds for that
+        /// provider - the plain file is something somebody put there, so it is the
+        /// newer. Each one is then read back from the locked file on disk and
+        /// compared, and only when every key has come back is the plain file
+        /// deleted: deleted, not moved to the Recycle Bin and not overwritten first.
+        /// Call it once per start. A plain file that appears later - a company's key
+        /// file, a key typed by hand, a save by a product not yet updated - is taken
+        /// the same way at the next start.
         ///
-        /// <para>The plain file is held - readable by others, not writable - until the
-        /// locked file is written. Otherwise a key another product saves in between
-        /// (plain file, then locked file) could be overwritten in the locked file by
-        /// the older value read here. Plain file first, then locked file: the order
-        /// every writer takes, so none waits on another.</para>
+        /// <para><b>Nothing is deleted before it is safe elsewhere.</b> If a key
+        /// cannot be locked, the locked file cannot be written, or a key does not
+        /// read back, the plain file stays exactly as it is, its keys are still
+        /// read, and the next start tries again (M5). If the delete itself fails,
+        /// the keys are locked already and the delete is tried again at the next
+        /// start. A file that is not a valid key file - cut short, garbled - is
+        /// never deleted: the keys that can be made out in it are locked, since
+        /// that only adds, and the file is left for the user to look at.</para>
         ///
-        /// <para>Cost: one unlock per plain key to compare, about a millisecond each,
-        /// and a write only when something changed.</para>
+        /// <para><b>Several products starting at once.</b> The plain file is held,
+        /// closed to every other reader and writer, from the read to the delete; a
+        /// second product waits up to a second, then finds no file and has nothing
+        /// to do. Plain file first, then locked file: the order every writer
+        /// takes.</para>
+        ///
+        /// <para>Cost: with no plain file, one failed open. Otherwise one lock or
+        /// unlock per key, about a millisecond each - a file of keys, never
+        /// thousands.</para>
         /// </summary>
-        public static LockedKeySync SyncLocked()
+        public static PlainKeyImport ImportPlainFile()
         {
-            var result = new LockedKeySync();
+            var result = new PlainKeyImport();
             var plainPath = FilePath;
-            if (string.IsNullOrEmpty(plainPath) || LockedFilePath == null) return result;
+            if (string.IsNullOrEmpty(plainPath)) return result;
 
             // Gate first, as every write in this process takes it: a thread saving a
-            // key here waits for the sync instead of timing out on the held file.
+            // key here waits for the import instead of timing out on the held file.
             lock (Gate)
             {
-                for (int attempt = 0; ; attempt++)
+                // A temporary file a killed writer left beside the plain file holds
+                // plain keys too.
+                AtomicFile.SweepAbandoned(plainPath, TimeSpan.FromMinutes(5));
+
+                FileStream held = null;
+                string cannotOpen = null;
+                for (int attempt = 0; held == null && cannotOpen == null; attempt++)
                 {
                     try
                     {
-                        using (var fs = new FileStream(plainPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-                        {
-                            var plain = Parse(Decode(ReadAll(fs)));
-                            if (plain.Count == 0) return result;
-                            int locked = 0;
-                            var refused = false;
-                            var written = UpdateLocked(map =>
-                            {
-                                locked = 0;
-                                refused = false;
-                                foreach (var entry in plain)
-                                {
-                                    if (string.IsNullOrWhiteSpace(entry.Value)) continue;
-                                    var want = entry.Value.Trim();
-                                    if (map.TryGetValue(entry.Key, out var blob)
-                                        && DpapiSecret.TryUnprotect(blob, out var have, out _) && have == want)
-                                        continue;
-                                    var sealedKey = DpapiSecret.Protect(want);
-                                    if (sealedKey.Length == 0) { refused = true; continue; }
-                                    map[entry.Key] = sealedKey;
-                                    locked++;
-                                }
-                                return locked > 0;
-                            }, out var setAside);
-
-                            result.Locked = written == true ? locked : 0;
-                            result.Failed = refused || written == null;
-                            if (setAside != null) result.Notice = DamagedNotice(setAside);
-                            if (result.Failed)
-                                Say("Not every key in " + Path.GetFileName(plainPath) + " could be locked to this computer; the next start tries again.");
-                            return result;
-                        }
+                        // Read access is all the import needs - a read-only file can
+                        // still be imported - and sharing only delete keeps every
+                        // other reader and writer out until this handle closes.
+                        held = new FileStream(plainPath, FileMode.Open, FileAccess.Read, FileShare.Delete);
                     }
                     catch (FileNotFoundException) { return result; }
                     catch (DirectoryNotFoundException) { return result; }
-                    catch (IOException) when (attempt < Retries)
+                    catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < Retries)
                     {
                         Thread.Sleep(RetryMs);
                     }
                     catch (Exception ex)
                     {
-                        Say("Keys not locked to this computer: " + ex.GetType().Name + ": " + ex.Message);
-                        result.Failed = true;
-                        return result;
+                        cannotOpen = ex.Message;
                     }
+                }
+
+                if (held == null)
+                {
+                    // Another product was importing it and has finished: nothing to do.
+                    if (!File.Exists(plainPath)) return result;
+                    return Report(result, true, ImportFailedNotice(plainPath, "the file could not be opened: " + cannotOpen));
+                }
+
+                using (held)
+                {
+                    try { ImportHeld(plainPath, ReadAll(held), result); }
+                    catch (Exception ex)
+                    {
+                        Report(result, true, ImportFailedNotice(plainPath, ex.GetType().Name + ": " + ex.Message));
+                    }
+                    return result;
                 }
             }
         }
 
+        /// <summary>The import proper, with the plain file held by the caller.</summary>
+        private static void ImportHeld(string plainPath, byte[] raw, PlainKeyImport result)
+        {
+            var valid = ReadPlainForImport(Decode(raw), out var found);
+
+            var keys = NewMap();
+            foreach (var entry in found)
+                if (!string.IsNullOrWhiteSpace(entry.Value)) keys[entry.Key] = entry.Value.Trim();
+
+            string setAside = null;
+            if (keys.Count > 0)
+            {
+                var why = LockAndReadBack(keys, out setAside);
+                if (why != null)
+                {
+                    Report(result, true, WithDamaged(ImportFailedNotice(plainPath, why), setAside));
+                    return;
+                }
+                result.Imported = keys.Count;
+            }
+
+            if (!valid)
+            {
+                Report(result, true, WithDamaged(
+                    "The file " + plainPath + " is not a valid API key file, so it has been left where it is. "
+                    + (keys.Count > 0
+                        ? "The " + Count(keys.Count) + " found in it " + (keys.Count == 1 ? "is" : "are")
+                          + " locked to this computer; check the file, then delete it."
+                        : "Correct it, or delete it if you no longer need it."), setAside));
+                return;
+            }
+
+            try
+            {
+                // While still held: nobody can open it between the read and the delete,
+                // so a key another product writes there in that moment cannot be lost.
+                File.Delete(plainPath);
+            }
+            catch (Exception ex)
+            {
+                Report(result, true, WithDamaged(
+                    "Your API keys from " + plainPath + " are locked to this computer, but the file could not be removed ("
+                    + ex.Message + "). Supervertaler tries again at its next start; you can also delete the file yourself.", setAside));
+                return;
+            }
+
+            if (keys.Count > 0)
+                Report(result, false, WithDamaged(
+                    "Locked " + Count(keys.Count) + " from " + plainPath + " to this computer and removed the file. "
+                    + "If that folder was ever shared or synced, replace " + (keys.Count == 1 ? "that key" : "those keys")
+                    + " at the provider – see Help.", setAside));
+            else if (setAside != null)
+                result.Notice = DamagedNotice(setAside);
+        }
+
         /// <summary>
-        /// The plain file as provider → key, canonical ids. Empty when absent. The
-        /// locked file is not part of it: this is the whole-file read a product made
-        /// before the locked file existed.
+        /// Locks each key into the locked file, then reads the file back from disk
+        /// and unlocks each one. Null when every key came back as it went in;
+        /// otherwise why not, for M5. Never a key in the reason.
+        /// </summary>
+        private static string LockAndReadBack(Dictionary<string, string> keys, out string setAside)
+        {
+            var refused = 0;
+            var written = UpdateLocked(map =>
+            {
+                refused = 0;
+                var changed = false;
+                foreach (var entry in keys)
+                {
+                    if (map.TryGetValue(entry.Key, out var blob)
+                        && DpapiSecret.TryUnprotect(blob, out var have, out _) && have == entry.Value)
+                        continue;
+                    var sealedKey = DpapiSecret.Protect(entry.Value);
+                    if (sealedKey.Length == 0) { refused++; continue; }
+                    map[entry.Key] = sealedKey;
+                    changed = true;
+                }
+                return changed;
+            }, out setAside);
+
+            if (written == null) return "the locked key file could not be written";
+            if (refused > 0) return "Windows would not lock " + Count(refused);
+            return ReadBackProblem(keys);
+        }
+
+        /// <summary>
+        /// The check between locking the keys and deleting the plain file: the
+        /// locked file is read again from disk and every key unlocked and compared.
+        /// Null when each came back exactly as it went in; otherwise why not.
+        /// </summary>
+        internal static string ReadBackProblem(Dictionary<string, string> keys)
+        {
+            var read = ReadLocked(LockedFilePath);
+            if (read.Why != Problem.None) return "the locked key file could not be read back";
+            foreach (var entry in keys)
+            {
+                if (read.Map.TryGetValue(entry.Key, out var blob)
+                    && DpapiSecret.TryUnprotect(blob, out var back, out _) && back == entry.Value)
+                    continue;
+                return "the " + NameOf(entry.Key) + " key did not read back from the locked key file";
+            }
+            return null;
+        }
+
+        /// <summary>Design note §7, M5; the reason is core's own where Windows gave none.</summary>
+        private static string ImportFailedNotice(string plainPath, string why) =>
+            "Your API keys in " + plainPath + " could not be locked to this computer (" + why
+            + "). They are still being used from that file, which has been left where it is.";
+
+        private static string WithDamaged(string notice, string setAside) =>
+            setAside == null ? notice : notice + " " + DamagedNotice(setAside);
+
+        private static string Count(int keys) =>
+            keys.ToString(CultureInfo.InvariantCulture) + (keys == 1 ? " API key" : " API keys");
+
+        private static PlainKeyImport Report(PlainKeyImport result, bool failed, string notice)
+        {
+            result.Failed = failed;
+            result.Notice = notice;
+            Say(notice);
+            return result;
+        }
+
+        /// <summary>
+        /// The plain file as provider → key, canonical ids. Empty when absent, which
+        /// after step 2 is the ordinary case: the file is only something to import.
+        /// The locked file is not part of it. Read forgivingly, as it always was, so
+        /// a file typed by hand still gives up its keys.
         /// </summary>
         public static Dictionary<string, string> Load()
         {
+            // "Empty when absent" is what the summary promises, and a file that
+            // cannot be read is as good as absent to a caller that only wants a
+            // key: it simply is not available.
+            TryLoad(out var map);
+            return map;
+        }
+
+        /// <summary><see cref="Load"/>, saying whether the plain file could be read (true when there is none).</summary>
+        private static bool TryLoad(out Dictionary<string, string> map)
+        {
+            map = NewMap();
             var path = FilePath;
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return NewMap();
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return true;
             // A writer holds the file exclusively for a few milliseconds; wait it out.
             for (int attempt = 0; ; attempt++)
             {
@@ -568,29 +751,26 @@ namespace Supervertaler.Core
                 {
                     using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
                     using (var reader = new StreamReader(fs, Encoding.UTF8, true))
-                        return Parse(reader.ReadToEnd());
+                        map = Parse(reader.ReadToEnd());
+                    return true;
                 }
+                catch (FileNotFoundException) { return true; }
+                catch (DirectoryNotFoundException) { return true; }
                 catch (IOException) when (attempt < Retries)
                 {
                     Thread.Sleep(RetryMs);
                 }
                 catch
                 {
-                    // "Empty when absent" is what the summary promises, and a file
-                    // that cannot be read is as good as absent to every caller here:
-                    // the key simply is not available. Without this, a locked file
-                    // after the retries - or one the user has no rights to - throws
-                    // out of a method documented never to.
-                    return NewMap();
+                    // Held past the wait, or one the user has no rights to. Must
+                    // not throw: Load is documented never to.
+                    return false;
                 }
             }
         }
 
-        private static bool? Update(Func<Dictionary<string, string>, bool> mutate)
-            => UpdateFile(FilePath, false, mutate, out _);
-
         private static bool? UpdateLocked(Func<Dictionary<string, string>, bool> mutate, out string setAside)
-            => UpdateFile(LockedFilePath, true, mutate, out setAside);
+            => UpdateFile(LockedFilePath, true, true, mutate, out setAside);
 
         /// <summary>
         /// One read-modify-write under an exclusive open (#108 handoff): several
@@ -614,14 +794,21 @@ namespace Supervertaler.Core
         /// <c>api-keys.locked.damaged-&lt;yyyyMMdd-HHmmss&gt;.json</c> beside it
         /// (<paramref name="setAside"/>), and nothing is written unless that copy is.
         /// It holds only locked values, so keeping it costs nothing.</para>
+        ///
+        /// <para>The plain file is never created (<paramref name="create"/> false):
+        /// with no file there, <paramref name="mutate"/> is not called and the answer
+        /// is <c>false</c>.</para>
         /// </summary>
-        private static bool? UpdateFile(string path, bool locked, Func<Dictionary<string, string>, bool> mutate, out string setAside)
+        private static bool? UpdateFile(string path, bool locked, bool create, Func<Dictionary<string, string>, bool> mutate, out string setAside)
         {
             setAside = null;
             if (string.IsNullOrEmpty(path)) return null;
             lock (Gate)
             {
-                try { Directory.CreateDirectory(Path.GetDirectoryName(path)); } catch { return null; }
+                if (create)
+                {
+                    try { Directory.CreateDirectory(Path.GetDirectoryName(path)); } catch { return null; }
+                }
                 // Temporary files left by a process killed in the middle of a write.
                 AtomicFile.SweepAbandoned(path, TimeSpan.FromMinutes(5));
                 for (int attempt = 0; ; attempt++)
@@ -631,7 +818,7 @@ namespace Supervertaler.Core
                         // FileShare.Delete alone: still exclusive against every reader and
                         // writer, and it lets the empty-file case below delete while the
                         // handle is held, so no other product can open the file in between.
-                        using (var fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Delete))
+                        using (var fs = new FileStream(path, create ? FileMode.OpenOrCreate : FileMode.Open, FileAccess.ReadWrite, FileShare.Delete))
                         {
                             var raw = ReadAll(fs);
                             var existing = Decode(raw);
@@ -680,13 +867,24 @@ namespace Supervertaler.Core
                                 ? true : (bool?)null;
                         }
                     }
+                    catch (FileNotFoundException) when (!create) { return false; }
+                    catch (DirectoryNotFoundException) when (!create) { return false; }
                     catch (IOException) when (attempt < Retries)
                     {
                         Thread.Sleep(RetryMs);
                     }
+                    catch (UnauthorizedAccessException) when (!create && attempt < 2)
+                    {
+                        // A plain file another product has just deleted and not yet let
+                        // go of answers "access denied" for a moment. So does a
+                        // read-only one, for good - hence two tries, not twenty.
+                        Thread.Sleep(RetryMs);
+                    }
                     catch (Exception ex)
                     {
-                        Say(Path.GetFileName(path) + " not written: " + ex.GetType().Name + ": " + ex.Message);
+                        // Deleted meanwhile: there was nothing to write.
+                        if (!create && !File.Exists(path)) return false;
+                        Say(Path.GetFileName(path) + (create ? " not written: " : " could not be opened to change it: ") + ex.GetType().Name + ": " + ex.Message);
                         return null;
                     }
                 }
@@ -744,13 +942,57 @@ namespace Supervertaler.Core
             return map;
         }
 
+        /// <summary>
+        /// The plain file as the import reads it. The import deletes the file
+        /// afterwards, so it has to know whether it understood all of it: true only
+        /// for a JSON object whose values are all text (or null), read with the
+        /// framework's parser. Empty or blank counts as a valid file with no keys.
+        ///
+        /// <para>False means "not a key file the import may delete", and
+        /// <paramref name="map"/> is then whatever keys can still be made out:
+        /// the text values of an object that also holds something else, or - for a
+        /// file that is not JSON at all, cut short or mistyped - what the forgiving
+        /// reader finds, as <see cref="Load"/> would. Locking those only adds.</para>
+        /// </summary>
+        private static bool ReadPlainForImport(string json, out Dictionary<string, string> map)
+        {
+            map = NewMap();
+            if (string.IsNullOrWhiteSpace(json)) return true;
+
+            object parsed;
+            try { parsed = NewJson().DeserializeObject(json); }
+            catch
+            {
+                map = Parse(json);
+                return false;
+            }
+
+            if (!(parsed is IDictionary<string, object> entries)) return false;
+            var valid = true;
+            foreach (var entry in entries)
+            {
+                if (entry.Key.StartsWith("_", StringComparison.Ordinal) || entry.Value == null) continue;
+                if (entry.Value is string value) map[Canonical(entry.Key)] = value;
+                else valid = false;
+            }
+            return valid;
+        }
+
+        /// <summary>
+        /// What is left of a plain file after a save has taken its key out. Written
+        /// only over a plain file that was already there, never as a new one.
+        /// </summary>
         private static string Render(Dictionary<string, string> map)
         {
             var sb = new StringBuilder();
             sb.AppendLine("{");
-            sb.AppendLine("  \"_comment\": \"API keys shared by Supervertaler for Trados, Supervertaler for memoQ and Supervertaler Sidekick. One key per provider; edit by hand or in any product's settings.\",");
+            sb.Append("  \"_comment\": \"API keys waiting to be locked to this computer by Supervertaler for Trados, Supervertaler for memoQ or Supervertaler Sidekick at its next start.\"");
             var keys = new List<string>(map.Keys);
             keys.Sort(StringComparer.OrdinalIgnoreCase);
+            // The comma only when a key follows: with none left the file must still
+            // be valid JSON, or the import would not take it for a key file and
+            // would leave it lying there.
+            sb.AppendLine(keys.Count > 0 ? "," : "");
             for (int i = 0; i < keys.Count; i++)
             {
                 sb.Append("  \"").Append(Escape(keys[i])).Append("\": \"").Append(Escape(map[keys[i]] ?? "")).Append("\"");

@@ -547,10 +547,14 @@ namespace Supervertaler.Core
 
         /// <summary>
         /// The API key for a provider, or null when there is none to use. In order:
-        /// 1. The shared keys (<see cref="ApiKeyStore"/>: the plain file, else the
-        ///    locked file). Not for custom endpoints: those keep their key in the profile.
-        /// 2. The plugin's own keys - where a pre-#108 install kept them.
-        /// 3. Supervertaler Workbench's settings.json.
+        /// 1. The shared keys (<see cref="ApiKeyStore"/>: the locked file, else a
+        ///    plain file not yet imported). Not for custom endpoints: those keep
+        ///    their key in the profile.
+        /// 2. The plugin's own keys - where a pre-#108 install kept them, until the
+        ///    plugin has moved them into the shared keys.
+        ///
+        /// <para>Workbench's plain <c>settings.json</c> is no longer read (step 2 of
+        /// docs/design/api-key-protection.md): Workbench shares the locked keys.</para>
         ///
         /// <para>A shared key this Windows account cannot unlock ends the search with
         /// null. A fallback's key may be an older one, and the provider would answer
@@ -588,11 +592,6 @@ namespace Supervertaler.Core
             if (!string.IsNullOrEmpty(localKey))
                 return localKey;
 
-            // 3. Supervertaler Workbench's settings
-            var workbenchKey = ReadKeyFromSupervertalerSettings(providerKey);
-            if (!string.IsNullOrEmpty(workbenchKey))
-                return workbenchKey;
-
             problem = ApiKeyStore.NoKeyMessage(providerKey, settingsPlace);
             return null;
         }
@@ -612,64 +611,6 @@ namespace Supervertaler.Core
                 case LlmModels.ProviderCustomOpenAi: return keys.CustomOpenAi;
                 default: return null;
             }
-        }
-
-        private static string ReadKeyFromSupervertalerSettings(string providerKey)
-        {
-            // Try multiple paths in order
-            var paths = new List<string>();
-
-            // Path 1: Check config pointer for user_data_path
-            var configPointer = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "Supervertaler", "config.json");
-            if (File.Exists(configPointer))
-            {
-                try
-                {
-                    var configJson = File.ReadAllText(configPointer, Encoding.UTF8);
-                    var userDataPath = ExtractJsonString(configJson, "user_data_path");
-                    if (!string.IsNullOrEmpty(userDataPath))
-                    {
-                        // New layout: workbench/settings/settings.json
-                        paths.Add(Path.Combine(userDataPath, "workbench", "settings", "settings.json"));
-                        // Old layout fallback: settings/settings.json
-                        paths.Add(Path.Combine(userDataPath, "settings", "settings.json"));
-                    }
-                }
-                catch { }
-            }
-
-            // Path 2: ~/Supervertaler/workbench/settings/settings.json (new layout)
-            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            paths.Add(Path.Combine(userProfile, "Supervertaler", "workbench", "settings", "settings.json"));
-            // Old layout fallback
-            paths.Add(Path.Combine(userProfile, "Supervertaler", "settings", "settings.json"));
-
-            foreach (var path in paths)
-            {
-                if (!File.Exists(path)) continue;
-
-                try
-                {
-                    var json = File.ReadAllText(path, Encoding.UTF8);
-                    // Parse api_keys section – look for the provider key
-                    var key = ExtractNestedJsonString(json, "api_keys", providerKey);
-                    if (!string.IsNullOrEmpty(key))
-                        return key;
-
-                    // Try "google" alias for gemini
-                    if (providerKey == LlmModels.ProviderGemini)
-                    {
-                        key = ExtractNestedJsonString(json, "api_keys", "google");
-                        if (!string.IsNullOrEmpty(key))
-                            return key;
-                    }
-                }
-                catch { }
-            }
-
-            return null;
         }
 
         /// <summary>
@@ -2182,29 +2123,6 @@ namespace Supervertaler.Core
             var pattern = $"\"{Regex.Escape(key)}\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"";
             var match = Regex.Match(json, pattern);
             return match.Success ? UnescapeJson(match.Groups[1].Value) : null;
-        }
-
-        /// <summary>
-        /// Extracts a string from a nested JSON: {"outer": {"inner": "value"}}.
-        /// </summary>
-        private static string ExtractNestedJsonString(string json, string outerKey, string innerKey)
-        {
-            // Find the outer object
-            var outerPattern = $"\"{Regex.Escape(outerKey)}\"\\s*:\\s*\\{{";
-            var outerMatch = Regex.Match(json, outerPattern);
-            if (!outerMatch.Success) return null;
-
-            // Search the rest of the string after the outer key. Pre-v4.19.55
-            // this was capped at 2000 chars on the assumption that the inner
-            // key was always near the start of the outer object – which broke
-            // silently once the shared Workbench settings file grew enough
-            // keys/profiles to push the target past the window. The fallback
-            // already uses a regex that stops at the first match, so removing
-            // the cap is cheap.
-            var startIdx = outerMatch.Index + outerMatch.Length;
-            var section = json.Substring(startIdx);
-
-            return ExtractJsonString(section, innerKey);
         }
 
         private static string TruncateError(string body)
