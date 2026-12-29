@@ -609,6 +609,248 @@ namespace Supervertaler.Core.Tests
             }
         }
 
+        // ─── Found by review, 29 Dec 2026 ────────────────────────────────────────
+
+        /// <summary>A locked file cut short: core logs "damaged" when it reads it and "set aside" just before it rewrites it, which lets a test act in the middle of a read or a write.</summary>
+        private static byte[] DamagedLockedFile()
+        {
+            var whole = new UTF8Encoding(false).GetBytes(Locked.Json("deepl", Locked.Lock("deepl-test-D1")));
+            return whole.Take(whole.Length - 10).ToArray();
+        }
+
+        /// <summary>Runs <paramref name="act"/> once, at the first log line containing <paramref name="marker"/>, while <paramref name="work"/> runs.</summary>
+        private static bool InTheMiddle(string marker, Action act, Action work)
+        {
+            var sceneLog = ApiKeyStore.Log;
+            var done = false;
+            ApiKeyStore.Log = m =>
+            {
+                sceneLog(m);
+                if (done || !m.Contains(marker)) return;
+                done = true;
+                act();
+            };
+            try { work(); }
+            finally { ApiKeyStore.Log = sceneLog; }
+            return done;
+        }
+
+        /// <summary>A new file put under the plain file's name the way a sync tool or an editor does it: written beside it, renamed over it.</summary>
+        private static void Deliver(string plainPath, string text) =>
+            Assert.True(AtomicFile.Write(plainPath, new UTF8Encoding(false).GetBytes(text), true, null) == AtomicFile.Outcome.Written,
+                "the test could rename a new file over the held one");
+
+        /// <summary>
+        /// The data folder is synced. A new api-keys.json renamed over the old one
+        /// between the import's read and its delete was never read, so it must not
+        /// be the file that is deleted: it is still there, whole, and the next
+        /// start locks its keys.
+        /// </summary>
+        public static void AFileDeliveredDuringTheImport_IsNotDeletedUnread()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WriteLockedBytes(DamagedLockedFile());
+                s.WritePlain(Locked.Json("claude", K1));
+                var delivered = Locked.Json("claude", K2, "openai", "sk-test-O1");
+
+                PlainKeyImport import = null;
+                Assert.True(InTheMiddle("was damaged and has been set aside",
+                    () => Deliver(s.PlainPath, delivered),
+                    () => import = ApiKeyStore.ImportPlainFile()), "a new file arrived between the read and the delete");
+
+                Assert.True(File.Exists(s.PlainPath), "the file that arrived is still there: " + import.Notice);
+                Assert.Equal(delivered, File.ReadAllText(s.PlainPath), "whole");
+                Assert.True(!import.Failed, "the import of the file that was read went through: " + import.Notice);
+                Assert.Equal(K1, s.Unlocked("claude"), "and that file's key is locked");
+                Assert.True(s.LoggedAny("arrived while the previous one was being locked"), "the log says another one is waiting: " + s.Log());
+
+                var next = ApiKeyStore.ImportPlainFile();
+                Assert.True(!next.Failed && next.Imported == 2 && !File.Exists(s.PlainPath), "the next start locks the delivered file's keys and removes it");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "claude from the delivered file");
+                Assert.Equal("sk-test-O1", ApiKeyStore.Get("openai"), "openai too");
+                Assert.True(!s.LoggedAny(K1) && !s.LoggedAny(K2), "no key in the log");
+            }
+        }
+
+        /// <summary>
+        /// The same moment in a save: a new file renamed over the plain file while
+        /// the save holds the old one. The save's rewrite of the old file's
+        /// remaining keys must not land on the new file.
+        /// </summary>
+        public static void AFileDeliveredDuringASave_IsNotOverwritten()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WriteLockedBytes(DamagedLockedFile());
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                var delivered = Locked.Json("gemini", "AIza-test-G1");
+
+                var saved = false;
+                Assert.True(InTheMiddle("was damaged and has been set aside",
+                    () => Deliver(s.PlainPath, delivered),
+                    () => saved = ApiKeyStore.Set("claude", K2)), "a new file arrived while the save held the old one");
+
+                Assert.True(saved, "the save went through");
+                Assert.Equal(K2, s.Unlocked("claude"), "the saved key is locked");
+                Assert.Equal(delivered, File.ReadAllText(s.PlainPath), "the delivered file is exactly as it arrived");
+                Assert.Equal(0, Directory.GetFiles(Path.GetDirectoryName(s.PlainPath), "*.tmp").Length, "and no temporary file is left beside it");
+            }
+        }
+
+        /// <summary>
+        /// A save that takes its key out of a plain file must not put another file
+        /// of unlocked keys in the data folder, not even for a moment: the folder
+        /// may be synced, and a process killed just then would leave it there.
+        /// </summary>
+        public static void ASave_NeverPutsAnotherFileInTheDataFolder()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                var folder = Path.GetDirectoryName(s.PlainPath);
+                var created = new List<string>();
+                using (var watcher = new FileSystemWatcher(folder))
+                {
+                    watcher.Created += (o, e) => { lock (created) created.Add(e.Name); };
+                    watcher.Renamed += (o, e) => { lock (created) created.Add(e.OldName + " -> " + e.Name); };
+                    watcher.EnableRaisingEvents = true;
+
+                    Assert.True(ApiKeyStore.Set("claude", K2), "saved");
+
+                    // The watcher reports late; a file made now marks the end of what the save did.
+                    File.WriteAllText(Path.Combine(folder, "marker.txt"), "");
+                    var waited = Stopwatch.StartNew();
+                    while (waited.ElapsedMilliseconds < 10000)
+                    {
+                        lock (created) if (created.Contains("marker.txt")) break;
+                        System.Threading.Thread.Sleep(20);
+                    }
+                }
+                lock (created)
+                {
+                    Assert.True(created.Contains("marker.txt"), "the watcher was watching");
+                    Assert.Equal("marker.txt", string.Join(", ", created), "nothing else was created or renamed in the data folder");
+                }
+
+                var plain = ApiKeyStore.Load();
+                Assert.True(!plain.ContainsKey("claude") && plain["openai"] == "sk-test-O1", "and the plain file was still changed: the saved key out, the other left");
+                new JavaScriptSerializer().DeserializeObject(File.ReadAllText(s.PlainPath));   // throws unless it is still valid JSON
+                Assert.True(!File.ReadAllText(s.PlainPath).EndsWith(" ", StringComparison.Ordinal), "cut to size, no padding left");
+            }
+        }
+
+        /// <summary>
+        /// Two names for one provider, two different keys. One of them would be
+        /// lost if the file were deleted, and nobody can say which is meant: the
+        /// file stays, the report names the provider and both spellings, and the
+        /// rest of the file is locked as usual.
+        /// </summary>
+        public static void TwoSpellingsOfOneProvider_WithDifferentKeys_KeepTheFile()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WritePlain(Locked.Json("anthropic", K1, "openai", "sk-test-O1", "claude", K2));
+                var before = s.PlainBytes();
+
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(import.Failed, "reported");
+                Assert.Equal("The file " + s.PlainPath + " holds two different keys for Anthropic (written as \"anthropic\" and \"claude\"), "
+                    + "so it has been left where it is and neither has been locked. Take out the one you do not use. "
+                    + "The other 1 API key in it is locked to this computer.", import.Notice, "naming the file, the provider and both spellings");
+                Assert.True(KeyScene.Same(before, s.PlainBytes()), "the file is left byte for byte");
+                Assert.Equal(1, import.Imported, "one key imported");
+                Assert.Equal("sk-test-O1", s.Unlocked("openai"), "the key that is not in doubt is locked");
+                Assert.True(s.Unlocked("claude") == null, "neither of the two is");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "the provider still has the key it had: read from the file, as before the import");
+                Assert.True(!s.LoggedAny(K1) && !s.LoggedAny(K2), "no key in the log");
+
+                s.WritePlain(Locked.Json("anthropic", K1, "openai", "sk-test-O1"));
+                var fixedUp = ApiKeyStore.ImportPlainFile();
+                Assert.True(!fixedUp.Failed && !File.Exists(s.PlainPath), "once the user has taken one out, the file is imported and removed");
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "with the key that was kept");
+            }
+
+            using (var s = new KeyScene())
+            {
+                s.WritePlain(Locked.Json("OpenAI", "sk-test-O1", "openai", "sk-test-O2"));
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(import.Failed && import.Imported == 0 && File.Exists(s.PlainPath), "the same name in another case, two keys: kept");
+                Assert.True(import.Notice.Contains("(written as \"OpenAI\" and \"openai\")") && !import.Notice.Contains("The other"),
+                    "both spellings named, and no other keys claimed: " + import.Notice);
+            }
+
+            using (var s = new KeyScene())
+            {
+                s.WritePlain(Locked.Json("claude", "", "anthropic", " " + K1 + " ", "Claude", K1, "xai", "xai-test-X1", "grok", ""));
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(!import.Failed && import.Imported == 2 && !File.Exists(s.PlainPath),
+                    "the same key twice, or a key and an empty box, is no clash: " + import.Notice);
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "claude");
+                Assert.Equal("xai-test-X1", ApiKeyStore.Get("grok"), "an empty box after a key does not blank it");
+            }
+        }
+
+        /// <summary>
+        /// A lookup reads the locked file, then the plain file. Another product's
+        /// import can run entirely between the two: the locked file did not have
+        /// the key yet, the plain file no longer has it. The lookup must look at
+        /// the locked file again, not answer "no key" or "cannot be read".
+        /// </summary>
+        public static void ALookupOvertakenByAnImport_StillFindsTheKey()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WriteLockedBytes(DamagedLockedFile());   // so core logs between its two reads
+                s.WritePlain(Locked.Json("claude", K1));
+
+                string got = null;
+                Assert.True(InTheMiddle("is damaged (not valid JSON)",
+                    () => Assert.True(!ApiKeyStore.ImportPlainFile().Failed, "the import in between went through"),
+                    () => got = ApiKeyStore.Get("claude")), "an import ran between the lookup's two reads");
+
+                Assert.True(!File.Exists(s.PlainPath), "the plain file was gone by the time the lookup came to it");
+                Assert.Equal(K1, got, "and the lookup found the key where the import had put it");
+            }
+        }
+
+        /// <summary>
+        /// A plain file that is there but cannot be opened - a sync tool or a
+        /// scanner holds it for longer than a lookup waits. Its keys cannot be
+        /// read, which is not the same as there being none: the answer is
+        /// "unreadable", naming the file, never "No API key set".
+        /// </summary>
+        public static void APlainFileThatCannotBeOpened_IsUnreadable_NotAbsent()
+        {
+            using (var s = new KeyScene())
+            {
+                s.WriteLocked(Locked.Json("openai", Locked.Lock("sk-test-O1")));
+                s.WritePlain(Locked.Json("claude", K1));
+
+                using (new FileStream(s.PlainPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    var status = ApiKeyStore.Lookup("claude", Place, out var key, out var problem);
+                    Assert.Equal(ApiKeyStatus.Unreadable, status, "unreadable, not absent");
+                    Assert.True(key == null, "no key handed out");
+                    Assert.Equal("Can't use your Anthropic key \u2013 the API key file " + s.PlainPath
+                        + " could not be read (another program has it open, or you have no permission to read it). Try again in a moment.",
+                        problem, "the message names the file");
+                    Assert.Equal("Your Anthropic key can't be read just now \u2013 the API key file " + s.PlainPath
+                        + " could not be read (another program has it open, or you have no permission to read it).",
+                        ApiKeyStore.UnreadableKeyNote("claude"), "and so does the note beside the key box");
+                    Assert.Equal("sk-test-O1", ApiKeyStore.Get("openai"), "a key in the locked file is read all the same");
+                }
+
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "once the file is let go, its key reads");
+                Assert.True(!s.LoggedAny(K1), "no key in the log");
+            }
+
+            using (var s = new KeyScene())
+            {
+                Assert.Equal(ApiKeyStatus.Absent, ApiKeyStore.Status("claude"), "with no plain file at all, no key is still simply no key");
+            }
+        }
+
         /// <summary>
         /// Design note §8, test 6: a truncated locked file is damaged - every key in it
         /// unreadable, with a message naming the file - and at the next write it is

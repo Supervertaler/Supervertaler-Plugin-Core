@@ -198,6 +198,64 @@ namespace Supervertaler.Core
             catch { }
         }
 
+        /// <summary>
+        /// Opens a file to read it and, afterwards, to delete that very file
+        /// through the same handle (<see cref="DeleteOpened"/>). Sharing only
+        /// delete, so no other reader or writer gets in meanwhile. Throws as
+        /// FileStream does: FileNotFound, DirectoryNotFound, UnauthorizedAccess,
+        /// IOException.
+        /// </summary>
+        internal static FileStream OpenToReadAndDelete(string path)
+        {
+            var handle = CreateFile(path, GENERIC_READ | DELETE, FileShare.Delete,
+                IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+            if (!handle.IsInvalid)
+                return new FileStream(handle, FileAccess.Read);
+
+            var error = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            var why = new System.ComponentModel.Win32Exception(error).Message;
+            switch (error)
+            {
+                case ERROR_FILE_NOT_FOUND: throw new FileNotFoundException(why, path);
+                case ERROR_PATH_NOT_FOUND: throw new DirectoryNotFoundException(why);
+                case ERROR_ACCESS_DENIED: throw new UnauthorizedAccessException(why);
+                default: throw new IOException(why, unchecked((int)0x80070000 | error));
+            }
+        }
+
+        /// <summary>
+        /// Deletes the file this stream has open - that file, whatever name it
+        /// has by now, and never another one that has since been given its name.
+        /// A delete by path cannot promise that: a sync tool or an editor can
+        /// rename a new file over the name between the read and the delete. The
+        /// file goes when the stream closes. Returns 0 or a Windows error; 0 also
+        /// when the file had already lost its name, to that rename or to someone
+        /// else's delete, since then there is nothing left to remove.
+        /// </summary>
+        internal static int DeleteOpened(FileStream open)
+        {
+            var buffer = Marshal.AllocHGlobal(24);
+            try
+            {
+                Marshal.WriteByte(buffer, 0, 1);   // FILE_DISPOSITION_INFO.DeleteFile
+                if (SetFileInformationByHandle(open.SafeFileHandle, FileDispositionInfo, buffer, 1))
+                    return 0;
+                var error = Marshal.GetLastWin32Error();
+
+                // FILE_STANDARD_INFO: two 64-bit sizes, NumberOfLinks, DeletePending.
+                // Windows refuses to delete a file that is already unlinked.
+                if (GetFileInformationByHandleEx(open.SafeFileHandle, FileStandardInfo, buffer, 24)
+                    && (Marshal.ReadInt32(buffer, 16) == 0 || Marshal.ReadByte(buffer, 20) != 0))
+                    return 0;
+                return error;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
         private static void Say(Action<string> log, string message)
         {
             try { log?.Invoke(message); }
@@ -232,17 +290,26 @@ namespace Supervertaler.Core
         private static extern bool SetFileInformationByHandle(
             SafeFileHandle file, int fileInformationClass, IntPtr fileInformation, int bufferSize);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandleEx(
+            SafeFileHandle file, int fileInformationClass, IntPtr fileInformation, int bufferSize);
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool MoveFileEx(string existingFileName, string newFileName, int flags);
 
+        private const uint GENERIC_READ = 0x80000000;
         private const uint DELETE = 0x00010000;
         private const uint SYNCHRONIZE = 0x00100000;
+        private const int FileStandardInfo = 1;
+        private const int FileDispositionInfo = 4;
         private const int FileRenameInfoEx = 22;
         private const int FILE_RENAME_FLAG_REPLACE_IF_EXISTS = 0x1;
         private const int FILE_RENAME_FLAG_POSIX_SEMANTICS = 0x2;
         private const int MOVEFILE_REPLACE_EXISTING = 0x1;
         private const int MOVEFILE_WRITE_THROUGH = 0x8;
 
+        private const int ERROR_FILE_NOT_FOUND = 2;
+        private const int ERROR_PATH_NOT_FOUND = 3;
         private const int ERROR_ACCESS_DENIED = 5;
         private const int ERROR_SHARING_VIOLATION = 32;
         private const int ERROR_LOCK_VIOLATION = 33;

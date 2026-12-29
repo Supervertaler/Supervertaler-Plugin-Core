@@ -861,7 +861,8 @@ step 2.
   happened yet, or failed, still works.
 - **At start-up**, `ImportPlainFile()` locks every key in the plain file, reads each one
   back from the locked file on disk, and only when every key has come back deletes the
-  plain file – with `File.Delete`: not the Recycle Bin, no overwrite pass. A plain file
+  plain file – deleted outright: not the Recycle Bin, no overwrite pass – through the
+  same open handle that read it, so the file deleted is the file read. A plain file
   that appears later (a company's key file, a key typed by hand, a save by a product
   still at step 1) is taken the same way at the next start.
 - **`LlmClient.ResolveApiKey`** no longer reads Workbench's `settings.json`. Its order is
@@ -936,7 +937,8 @@ step 2.
 9. **The locked file is rewritten by an import only when a key differs.** A plain file
    that cannot be removed does not cause a write at every start.
 10. **The import sweeps abandoned temporary files beside the plain file** (older than five
-    minutes): left by a writer that was killed, they hold plain keys too.
+    minutes): left by a writer that was killed, they hold plain keys too. Since the review
+    below core itself no longer makes such files; a product still at step 1 does.
 11. **An unreadable locked key with a plain key beside it reads as the plain key** (§5's
     rule, taken literally: "locked if it holds a readable X, else plain"), and the import
     then replaces the unreadable entry.
@@ -945,8 +947,111 @@ step 2.
     noticed. Fixed, because the import would otherwise never delete a plain file that a
     save had just emptied.
 
+**After review (29 Dec 2026)**
+
+An independent reading of the first step-2 commit found five cases the tests did not
+cover. Each was reproduced with a test that failed, then fixed. The data folder may be
+synced between computers, so "another program puts a new `api-keys.json` in place while
+core is working on the old one" is an ordinary event, not a theoretical one.
+
+13. **The import deletes the file it read, not the file's name.** It used to delete by
+    path. Holding the file open keeps other programs from opening it, but not from
+    renaming a new file over its name, which is how sync tools and editors save. A file
+    delivered between the read and the delete was deleted unread, and the import said all
+    was well. Now the plain file is opened with the right to delete it and deleted through
+    that handle. A file that arrived meanwhile stays, whole, is noted in the log ("Another
+    api-keys.json arrived while the previous one was being locked; it is locked at the
+    next start.") and is imported at the next start. Until then the keys of the file that
+    was read are the ones in use.
+14. **A save changes the plain file in place, through the handle that read it,** instead
+    of writing `api-keys.json.<random>.tmp` beside it and renaming that over it. The
+    temporary file was a second file of unlocked keys in a folder that may be synced, left
+    behind if the product was killed at that moment; and the rename had the weakness of
+    point 13. In place means: the new text is written over the old in one write, padded
+    with spaces to the old length when it is shorter, and the file is cut to size
+    afterwards. Killed before the write, the old file is there; killed after it, the new
+    keys followed by blanks, which is still a valid key file. The file is never emptied
+    first. (The locked file is still replaced by temporary file and rename: it lives in
+    `%APPDATA%`, holds no readable key, and must never be seen half-written.)
+15. **Two names for one provider with two different keys** – "anthropic" and "claude",
+    "xai" and "grok", or the same name in another case. The import used to lock whichever
+    came last and delete the file, losing the other without a word. Now neither is locked
+    and the file stays, reported by name: "The file <path> holds two different keys for
+    Anthropic (written as "anthropic" and "claude"), so it has been left where it is and
+    neither has been locked. Take out the one you do not use. The other 1 API key in it is
+    locked to this computer." The provider goes on using the key it used before (the one
+    the forgiving reader finds, as in step 1). The same key under two names is no clash;
+    an empty value is no key and no longer blanks a key given under another name.
+16. **A lookup looks at the locked file twice when a plain file was there.** A lookup
+    reads the locked file, then the plain file. Another product's import could run
+    entirely in between, so the lookup found the key in neither and answered "no key".
+    The import writes the locked file before it deletes the plain one, so a second look
+    at the locked file settles it. With no plain file – the ordinary case – a lookup is
+    still one read.
+17. **A plain file that is there but cannot be opened** (held by a sync tool or scanner
+    for more than a second, or no permission) no longer reads as "No API key set". The
+    key is reported as unreadable, naming the file: "Can't use your Anthropic key – the
+    API key file <path> could not be read (another program has it open, or you have no
+    permission to read it). Try again in a moment." and, beside the key box, "Your
+    Anthropic key can't be read just now – the API key file <path> could not be read
+    (…)." A key the locked file holds is read all the same.
+
+**For Michael to decide** (described, not changed)
+
+*a. A plain file always wins over a key that is already locked, however old the file
+is.* That is §5's rule: whoever puts an `api-keys.json` in the data folder means it to
+be used, which is how a company hands out a new key and how a product still at step 1
+saves. There is no check of which is newer. In a synced folder this can go wrong:
+
+- You replace a key in the settings on this computer. It is locked here; no plain file
+  exists any more.
+- Later an old `api-keys.json` comes back into the data folder: the other laptop was
+  offline and still had it, Synology Drive restores an earlier version, or a backup is
+  put back.
+- At the next start the import locks the old file's keys over the new ones and deletes
+  the file. What you see: the usual notice "Locked 1 API key from <path> to this computer
+  and removed the file…", the key box shows the old key, and the provider refuses it
+  (after 29 Dec: a key that was deleted at the provider). You paste the new key in again.
+  Nothing says that an older key replaced a newer one.
+
+The same happens in one smaller case: a save that locked the new key but could not take
+the old one out of a plain file (logged as "the next start puts the older one back").
+
+The simplest alternatives, cheapest first:
+
+1. **Leave it.** Once every computer that shares the folder has run step 2 once, no
+   plain file exists anywhere, and only a restore brings one back.
+2. **Say so.** Keep the rule, but when an import replaces a key that was already locked
+   with a different one, say it in the notice: "…replaced the Anthropic key saved on
+   this computer with the one from the file." Wording only; you would know at once what
+   happened and which key to paste again.
+3. **Fill gaps only.** A provider that already has a readable locked key keeps it; the
+   file's different key is not taken and the file is kept and reported. Safe against
+   stale files, but a key file can then no longer replace a key (the company route), and
+   a save by a product still at step 1 would be ignored.
+4. **Compare ages.** Record when each locked key was saved and take a plain key only if
+   the file was changed later. It catches most stale files, but it adds a date to the
+   locked file's format (three languages share it), depends on the two laptops' clocks,
+   and a restore can stamp an old file with today's date.
+
+Recommended: 2 now, and 4 only if a stale file ever turns up in practice.
+
+*b. Every lookup reads the locked file from disk.* `Get`, `Status`, `MissingKeyMessage`
+and `UnreadableKeyNote` each open and parse the locked file again; nothing is cached, on
+purpose, because a cache would be state that goes stale the moment another product saves
+a key. One lookup costs 0.25 ms with 15 keys, so a settings window that asks three
+things about each of 15 providers spends about 11 ms. While a plain file is still there,
+a lookup of a key that is in neither file reads the locked file twice and the plain file
+once. **Tested at 15 keys, designed for tens.** The file has one entry per provider or
+named server profile, so hundreds of entries would mean hundreds of profiles; the import
+was measured at 1,500 keys (0.4 s), lookups were not. If a product ever looks keys up in
+a loop – once per segment, say – it should ask once and keep the answer for that run.
+
 **Known, accepted**
 
+- **The very same name twice in one plain file** (`"claude"` on two lines) is not seen as
+  a clash: the framework's JSON reader keeps the last one before core sees the file, as
+  every JSON reader does. Only differing spellings are caught.
 - **M5's "still being used from that file" is not true of one case:** the locked file
   holds an older key this account can unlock, the plain file a newer one, and the import
   keeps failing. Reads then take the older locked key until an import succeeds. It needs
@@ -969,7 +1074,11 @@ itself, and an import whose write succeeds but whose keys do not read back; a pl
 that cannot be deleted, one held by another program, one that is not a key file; a save
 beside a plain file; the company-key and hand-typed routes; the rows of §5 with a
 product still at step 1; three processes importing at once; a saver and two importers at
-once; a writer and an importer each killed twenty-five times at a random moment. Checked
+once; a writer and an importer each killed twenty-five times at a random moment; and the
+six tests of the review (a file delivered during an import and during a save, a save
+watched for new files in the data folder, two spellings of one provider, a lookup
+overtaken by an import, a plain file that cannot be opened), each of which fails on the
+code as it was before the review. Checked
 by breaking the code on purpose, six ways (a save that takes the key out of the plain
 file although locking failed; an import that deletes a file it did not understand, that
 skips the read-back, that deletes although locking failed, that does not hold the plain
