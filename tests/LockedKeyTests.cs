@@ -1414,6 +1414,178 @@ namespace Supervertaler.Core.Tests
         }
 
         /// <summary>
+        /// The kept notice has to be true whoever shows it, so it says where the
+        /// keys were kept as readable text: a product that clears its own copies
+        /// names the place, from a closed list, and the note keeps the places.
+        /// Every combination's words are spelt out here; the other products
+        /// mirror them. The shared file alone is the wording approved on 29 Dec
+        /// 2026, unchanged. A place that is on this computer only brings no advice
+        /// to replace keys, and then there is no link.
+        /// </summary>
+        public static void TheMovedNotice_SaysWhereTheKeysWereKept()
+        {
+            const string locked = "They are now kept only on this computer, locked to your Windows sign-in. ";
+            const string nothing = "Nothing changes in how you work.";
+            const string synced = " has ever been synced, shared or copied to another computer or a cloud service, ";
+            const string dataFolder = "in your Supervertaler data folder";
+            const string sidekick = "in Sidekick's own folder";
+            const string memoQ = "in the settings of Supervertaler for memoQ on this computer";
+            var three = new[] { "claude", "openai", "gemini" };
+
+            // What one or more products report, then what any product is given to show.
+            PlainKeyImport After(params object[] placeThenIds)
+            {
+                using (var s = new KeyScene())
+                {
+                    for (int i = 0; i < placeThenIds.Length; i += 2)
+                        ApiKeyStore.RememberMovedFrom((KeyPlace)placeThenIds[i], (string[])placeThenIds[i + 1]);
+                    var pending = ApiKeyStore.PendingMovedNotice();
+                    if (pending != null)
+                    {
+                        Assert.Equal(pending.Imported == 1 ? "New: your API key is now stored more safely." : "New: your API keys are now stored more safely.",
+                            pending.Heading, "the heading is the same wherever they were");
+                        Assert.Equal(pending.Heading + " " + string.Join(" ", pending.Paragraphs), pending.Notice, "the plain string is the parts");
+                        Assert.True(!pending.Failed, "not a failure");
+                        var text = File.ReadAllText(ApiKeyStore.MovedNoteFilePath);
+                        Assert.True(!text.Contains("sk-") && !text.Contains("Sidekick") && !text.Contains("memoQ"), "the note holds ids and place names, no key and no sentence: " + text);
+                    }
+                    return pending;
+                }
+            }
+
+            void Check(PlainKeyImport pending, string where, string body, string advice)
+            {
+                Assert.Equal(body, pending.Paragraphs[0], where + ": what changed");
+                Assert.Equal(advice == null ? 1 : 2, pending.Paragraphs.Count, where + ": paragraphs");
+                if (advice != null) Assert.Equal(advice, pending.Paragraphs[1], where + ": the advice");
+                Assert.Equal(advice == null ? -1 : 1, pending.LinkAfterParagraph, where + ": the link's place");
+                Assert.Equal(advice != null, pending.LinkUrl == ApiKeyStore.KeysMovedHelpUrl && pending.LinkText == ApiKeyStore.KeysMovedHelpLinkText, where + ": a link exactly with the advice");
+            }
+
+            string Body(string places, int n) =>
+                "Until now they were also kept as readable text " + places + ". " + locked + "Your " + n + " keys were moved and the old copies were removed. " + nothing;
+            string Advice(string folder) =>
+                "If " + folder + synced + "the old copies may still exist there, so it is worth replacing those keys at the provider.";
+
+            // One place.
+            Check(After(KeyPlace.SidekickFolder, three), "Sidekick only", Body(sidekick, 3), Advice("that folder"));
+            Check(After(KeyPlace.DataFolderSettings, three), "a product's settings in the data folder", Body(dataFolder, 3), Advice("your data folder"));
+            Check(After(KeyPlace.MemoQSettings, three), "memoQ only: on this computer, so no advice and no link", Body(memoQ, 3), null);
+            Assert.Equal(M4(3, null), After(KeyPlace.SharedFile, three).Notice, "the shared file alone: the approved wording, to the letter");
+
+            // Two places.
+            Check(After(KeyPlace.SharedFile, three, KeyPlace.SidekickFolder, three), "shared file and Sidekick",
+                Body(dataFolder + " and " + sidekick, 3), Advice("either folder"));
+            Check(After(KeyPlace.DataFolderSettings, three, KeyPlace.SidekickFolder, three), "data folder settings and Sidekick",
+                Body(dataFolder + " and " + sidekick, 3), Advice("either folder"));
+            Check(After(KeyPlace.SharedFile, three, KeyPlace.DataFolderSettings, three), "shared file and a product's settings: one folder, named once",
+                Body(dataFolder, 3), Advice("your data folder"));
+            Check(After(KeyPlace.SharedFile, three, KeyPlace.MemoQSettings, three), "shared file and memoQ",
+                Body(dataFolder + " and " + memoQ, 3), Advice("your data folder"));
+            Check(After(KeyPlace.SidekickFolder, three, KeyPlace.MemoQSettings, three), "Sidekick and memoQ: the folder is named, \"that folder\" would not say which",
+                Body(sidekick + " and " + memoQ, 3), Advice("Sidekick's own folder"));
+
+            // Three and four, in whatever order they were reported.
+            var all = Body(dataFolder + ", " + sidekick + " and " + memoQ, 3);
+            Check(After(KeyPlace.MemoQSettings, three, KeyPlace.SidekickFolder, three, KeyPlace.DataFolderSettings, three), "three places", all, Advice("either folder"));
+            Check(After(KeyPlace.MemoQSettings, three, KeyPlace.SidekickFolder, three, KeyPlace.SharedFile, three, KeyPlace.DataFolderSettings, three), "all four", all, Advice("either folder"));
+
+            // One key: singular throughout.
+            var one = After(KeyPlace.SidekickFolder, new[] { "claude" });
+            Assert.Equal("New: your API key is now stored more safely.", one.Heading, "one key: the heading");
+            Assert.Equal("Until now it was also kept as readable text in Sidekick's own folder. It is now kept only on this computer, locked to your Windows sign-in. "
+                + "Your key was moved and the old copy was removed. Nothing changes in how you work.", one.Paragraphs[0], "one key: what changed");
+            Assert.Equal("If that folder" + synced + "the old copy may still exist there, so it is worth replacing that key at the provider.", one.Paragraphs[1], "one key: the advice");
+
+            // Joining: each provider once, under any of its names; blanks and nothing ignored.
+            var joined = After(KeyPlace.SidekickFolder, new[] { "anthropic", "openai", "", null }, KeyPlace.MemoQSettings, new[] { " Claude ", "gemini" }, KeyPlace.DataFolderSettings, new string[0]);
+            Assert.Equal(3, joined.Imported, "three providers, the one named twice counted once");
+            Check(joined, "joined, the empty report left out", Body(sidekick + " and " + memoQ, 3), Advice("Sidekick's own folder"));
+            Assert.True(After(KeyPlace.SidekickFolder, new string[0]) == null && After(KeyPlace.SidekickFolder, null) == null, "no providers: nothing to tell");
+        }
+
+        /// <summary>
+        /// A move by core's own import and a product's report of its own copies
+        /// join into one notice; a note written before places were recorded still
+        /// reads, as the shared file; a place this build has no words for is left
+        /// out rather than guessed at.
+        /// </summary>
+        public static void TheMovedNotice_JoinsPlaces_AndReadsOlderNotes()
+        {
+            using (var s = new KeyScene())   // the import, then a product's own copies
+            {
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1)));
+                s.WritePlain(Locked.Json("claude", K2, "openai", "sk-test-O1"));
+                Assert.True(!ApiKeyStore.ImportPlainFile().Failed, "the shared file is imported");
+                ApiKeyStore.RememberMovedFrom(KeyPlace.SidekickFolder, new[] { "openai", "gemini" });
+
+                var pending = ApiKeyStore.PendingMovedNotice();
+                Assert.Equal(3, pending.Imported, "claude, openai, gemini");
+                Assert.Equal("Until now they were also kept as readable text in your Supervertaler data folder and in Sidekick's own folder. "
+                    + "They are now kept only on this computer, locked to your Windows sign-in. Your 3 keys were moved and the old copies were removed. "
+                    + "Nothing changes in how you work. It replaced the Anthropic key saved on this computer with the one from the file.",
+                    pending.Paragraphs[0], "both places, and the replaced key still named");
+                Assert.Equal("If either folder has ever been synced, shared or copied to another computer or a cloud service, "
+                    + "the old copies may still exist there, so it is worth replacing those keys at the provider.", pending.Paragraphs[1], "the advice for both");
+
+                var text = File.ReadAllText(ApiKeyStore.MovedNoteFilePath);
+                Assert.True(text.Contains("\"places\":[\"sidekick\",\"shared\"]") || text.Contains("\"places\":[\"shared\",\"sidekick\"]"), "the note names the places: " + text);
+                Assert.True(!text.Contains(K1) && !text.Contains(K2) && !text.Contains("sk-test"), "and no key");
+
+                ApiKeyStore.MovedNoticeSeen();
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null, "seen once, gone - places and all");
+                ApiKeyStore.RememberMovedFrom(KeyPlace.MemoQSettings, new[] { "deepl" });
+                Assert.True(ApiKeyStore.PendingMovedNotice().Paragraphs[0].Contains("in the settings of Supervertaler for memoQ on this computer. ")
+                    && !ApiKeyStore.PendingMovedNotice().Notice.Contains("Sidekick"), "a later move starts a new note, without the places already told");
+            }
+
+            using (var s = new KeyScene())   // a note from before places were recorded
+            {
+                Directory.CreateDirectory(s.LockedDir);
+                File.WriteAllText(ApiKeyStore.MovedNoteFilePath, "{\"_comment\":\"old\",\"providers\":[\"claude\",\"openai\"],\"replaced\":[],\"damaged\":null}");
+                Assert.Equal(M4(2, null), ApiKeyStore.PendingMovedNotice().Notice, "reads as the shared file");
+
+                ApiKeyStore.RememberMovedFrom(KeyPlace.SidekickFolder, new[] { "gemini" });
+                Assert.True(ApiKeyStore.PendingMovedNotice().Paragraphs[0].Contains("in your Supervertaler data folder and in Sidekick's own folder. "),
+                    "and joined to, it keeps being about the shared file as well: " + ApiKeyStore.PendingMovedNotice().Paragraphs[0]);
+            }
+
+            using (var s = new KeyScene())   // places another build knows and this one does not
+            {
+                Directory.CreateDirectory(s.LockedDir);
+                File.WriteAllText(ApiKeyStore.MovedNoteFilePath, "{\"providers\":[\"claude\",\"openai\"],\"places\":[\"somewhere-new\",\"SIDEKICK\"]}");
+                Assert.True(ApiKeyStore.PendingMovedNotice().Paragraphs[0].StartsWith("Until now they were also kept as readable text in Sidekick's own folder. ", StringComparison.Ordinal),
+                    "the place it knows is used, in any case, the other left out");
+
+                File.WriteAllText(ApiKeyStore.MovedNoteFilePath, "{\"providers\":[\"claude\",\"openai\"],\"places\":[\"somewhere-new\"]}");
+                Assert.Equal(M4(2, null), ApiKeyStore.PendingMovedNotice().Notice, "with none it knows, the shared file's words");
+            }
+        }
+
+        /// <summary>
+        /// Three products clearing their own copies at the same moment, thirty
+        /// reports each: every provider and every place is in the one note, none
+        /// lost to another product's write.
+        /// </summary>
+        public static void TheMovedNotice_ThreeProductsReportingAtOnce_LoseNothing()
+        {
+            using (var s = new KeyScene())
+            {
+                var go = Path.Combine(s.Dir, "go");
+                var places = new[] { "SidekickFolder", "MemoQSettings", "DataFolderSettings" };
+                var results = Program.RunChildren(3, i => $"--moved-from \"{s.Dir}\" \"{go}\" {places[i]} p{i}_", go);
+                Assert.True(results.All(x => x == "done"), "every product finished: " + string.Join(" / ", results));
+
+                var pending = ApiKeyStore.PendingMovedNotice();
+                Assert.Equal(90, pending.Imported, "all ninety providers are in the one note");
+                Assert.True(pending.Paragraphs[0].Contains("in your Supervertaler data folder, in Sidekick's own folder and in the settings of Supervertaler for memoQ on this computer. "),
+                    "and all three places: " + pending.Paragraphs[0]);
+                Assert.Equal(1, Directory.GetFiles(s.LockedDir, "api-keys.moved*").Length, "one note, no temporary file left");
+                Assert.True(!File.Exists(s.LockedPath), "the locked key file, held only as the lock, was not left behind empty");
+            }
+        }
+
+        /// <summary>
         /// Design note §8, test 6: a truncated locked file is damaged - every key in it
         /// unreadable, with a message naming the file - and at the next write it is
         /// set aside, byte for byte, never overwritten, and reported with M6.

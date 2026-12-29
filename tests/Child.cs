@@ -27,6 +27,7 @@ namespace Supervertaler.Core.Tests
                     case "--keys-loop": return KeysLoop(a[1], a[2], a[3], int.Parse(a[4]));
                     case "--import-loop": return ImportLoop(a[1], a[2], int.Parse(a[3]));
                     case "--import-once": return ImportOnce(a[1], a[2]);
+                    case "--moved-from": return MovedFrom(a[1], a[2], a[3], a[4]);
                     case "--import-forever": return ImportForever(a[1]);
                     case "--copy-library": return CopyLibrary(a[1], a[2], a[3]);
                     case "--resolve-library": return ResolveLibrary(a[1], a[2], a[3]);
@@ -120,6 +121,22 @@ namespace Supervertaler.Core.Tests
             WaitFor(goFile);
             var import = ApiKeyStore.ImportPlainFile();
             Console.WriteLine("imported=" + import.Imported + " failed=" + import.Failed);
+            return 0;
+        }
+
+        /// <summary>
+        /// A product that has cleared its own copies of keys and says so, thirty
+        /// times over for providers prefix0..prefix29, one call each: as many
+        /// read-add-write rounds on the note as it takes for two products to meet.
+        /// </summary>
+        private static int MovedFrom(string root, string goFile, string place, string prefix)
+        {
+            UseKeysUnder(root);
+            WaitFor(goFile);
+            var where = (KeyPlace)Enum.Parse(typeof(KeyPlace), place);
+            for (int n = 0; n < 30; n++)
+                ApiKeyStore.RememberMovedFrom(where, new[] { prefix + n });
+            Console.WriteLine("done");
             return 0;
         }
 

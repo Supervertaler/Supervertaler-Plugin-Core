@@ -28,6 +28,33 @@ namespace Supervertaler.Core
         Unreadable,
     }
 
+    /// <summary>
+    /// A place where API keys were kept as readable text before they were locked.
+    /// A closed list, because the notice that tells the user about it
+    /// (<see cref="ApiKeyStore.PendingMovedNotice"/>) has fixed words for each:
+    /// a product names the place, never describes it.
+    /// </summary>
+    public enum KeyPlace
+    {
+        /// <summary>The shared <c>api-keys.json</c> in the data folder. Core's own import; a product never passes this.</summary>
+        SharedFile,
+
+        /// <summary>
+        /// A product's own settings file inside the data folder, which stays after
+        /// its keys are taken out: Supervertaler for Trados, Workbench.
+        /// </summary>
+        DataFolderSettings,
+
+        /// <summary>Sidekick's own folder, outside the data folder; it may be synced or copied like any folder.</summary>
+        SidekickFolder,
+
+        /// <summary>
+        /// Supervertaler for memoQ's settings under <c>%LOCALAPPDATA%</c>: on this
+        /// computer only, never synced, so no advice to replace keys follows from it.
+        /// </summary>
+        MemoQSettings,
+    }
+
     /// <summary>What <see cref="ApiKeyStore.ImportPlainFile"/> did.</summary>
     public sealed class PlainKeyImport
     {
@@ -825,11 +852,17 @@ namespace Supervertaler.Core
 
             if (n > 0)
             {
-                Report(result, false, plainPath, setAside, true, MovedHeading(n), MovedBody(n, said));
+                Report(result, false, plainPath, setAside, true, MovedHeading(n), MovedBody(n, SharedOnly, said));
 
                 // Still inside the hold on the plain file, so two products starting
                 // together write this one after the other.
-                RememberMoved(new MovedNote { Providers = new List<string>(keys.Keys), Replaced = replacedIds ?? new List<string>(), SetAside = setAside });
+                RememberMoved(new MovedNote
+                {
+                    Providers = new List<string>(keys.Keys),
+                    Replaced = replacedIds ?? new List<string>(),
+                    Places = new List<string> { PlaceShared },
+                    SetAside = setAside,
+                });
             }
             else if (setAside != null)
             {
@@ -947,32 +980,81 @@ namespace Supervertaler.Core
         private static PlainKeyImport Report(PlainKeyImport result, bool failed, string plainPath, string setAside,
             bool wereReadable, string heading, string body)
         {
-            Compose(result, failed, setAside, wereReadable, heading, body);
+            Compose(result, failed, setAside, wereReadable ? MovedAdvice(result.Imported, SharedOnly) : null, heading, body);
             Say(result.Notice + " [file: " + plainPath + "; keys moved: " + Number(result.Imported) + "]");
             return result;
         }
 
+        // How a place is written in the note file. A closed list: the notice has
+        // fixed words for each, and nothing a product passes ends up in a sentence.
+        private const string PlaceShared = "shared";
+        private const string PlaceData = "data";
+        private const string PlaceSidekick = "sidekick";
+        private const string PlaceMemoQ = "memoq";
+        private static readonly string[] SharedOnly = { PlaceShared };
+
         private static string MovedHeading(int n) =>
             n == 1 ? "New: your API key is now stored more safely." : "New: your API keys are now stored more safely.";
 
-        private static string MovedBody(int n, string said) =>
-            (n == 1
-                ? "Until now it was also kept as readable text in your Supervertaler data folder. "
-                  + "It is now kept only on this computer, " + LockedToSignIn + ". Your key was moved"
-                : "Until now they were also kept as readable text in your Supervertaler data folder. "
-                  + "They are now kept only on this computer, " + LockedToSignIn + ". Your " + Number(n) + " keys were moved")
-            + " and the old file was removed. Nothing changes in how you work."
-            + said;
+        /// <summary>
+        /// Paragraph 1 of notice A, true to where the keys were kept. For the
+        /// shared file alone it is the wording approved on 29 Dec 2026, to the
+        /// letter. Any other place means copies were taken out of a file that
+        /// stays, so "the old copies were removed"; and each place is named.
+        /// </summary>
+        private static string MovedBody(int n, ICollection<string> places, string said)
+        {
+            var one = n == 1;
+            var where = new List<string>();
+            if (places.Contains(PlaceShared) || places.Contains(PlaceData)) where.Add("in your Supervertaler data folder");
+            if (places.Contains(PlaceSidekick)) where.Add("in Sidekick's own folder");
+            if (places.Contains(PlaceMemoQ)) where.Add("in the settings of Supervertaler for memoQ on this computer");
+
+            var removed = places.Count == 1 && places.Contains(PlaceShared)
+                ? "the old file was removed"
+                : one ? "the old copy was removed" : "the old copies were removed";
+
+            return (one ? "Until now it was also kept as readable text " : "Until now they were also kept as readable text ")
+                + InOrder(where) + ". "
+                + (one ? "It is now kept only on this computer, " : "They are now kept only on this computer, ") + LockedToSignIn + ". "
+                + (one ? "Your key was moved" : "Your " + Number(n) + " keys were moved") + " and " + removed
+                + ". Nothing changes in how you work." + said;
+        }
+
+        /// <summary>
+        /// Paragraph 2, the advice to replace keys - or null when none of the
+        /// places is a folder that could have been synced or copied: memoQ's
+        /// settings are on this computer only.
+        /// </summary>
+        private static string MovedAdvice(int n, ICollection<string> places)
+        {
+            var dataFolder = places.Contains(PlaceShared) || places.Contains(PlaceData);
+            var sidekick = places.Contains(PlaceSidekick);
+            if (!dataFolder && !sidekick) return null;
+
+            var folder = dataFolder && sidekick ? "either folder"
+                : dataFolder ? "your data folder"
+                : places.Count == 1 ? "that folder" : "Sidekick's own folder";
+            var left = places.Count == 1 && places.Contains(PlaceShared) ? "the old file"
+                : n == 1 ? "the old copy" : "the old copies";
+
+            return "If " + folder + " has ever been synced, shared or copied to another computer or a cloud service, "
+                + left + " may still exist there, so it is worth replacing " + (n == 1 ? "that key" : "those keys") + " at the provider.";
+        }
+
+        /// <summary>"A", "A and B", "A, B and C", in the order given.</summary>
+        private static string InOrder(List<string> parts) =>
+            parts.Count < 2
+                ? (parts.Count == 0 ? "" : parts[0])
+                : string.Join(", ", parts.GetRange(0, parts.Count - 1)) + " and " + parts[parts.Count - 1];
 
         private static void Compose(PlainKeyImport result, bool failed, string setAside,
-            bool wereReadable, string heading, string body)
+            string advice, string heading, string body)
         {
             var paragraphs = new List<string> { body };
-            if (wereReadable)
+            if (advice != null)
             {
-                paragraphs.Add("If your data folder has ever been synced, shared or copied to another computer or a cloud service, "
-                    + "the old file may still exist there, so it is worth replacing "
-                    + (result.Imported == 1 ? "that key" : "those keys") + " at the provider.");
+                paragraphs.Add(advice);
                 result.LinkText = KeysMovedHelpLinkText;
                 result.LinkUrl = KeysMovedHelpUrl;
                 result.LinkAfterParagraph = paragraphs.Count - 1;   // the advice just added
@@ -997,6 +1079,7 @@ namespace Supervertaler.Core
         {
             public List<string> Providers = new List<string>();
             public List<string> Replaced = new List<string>();
+            public List<string> Places = new List<string>();   // PlaceShared and so on; none means the shared file
             public string SetAside;
         }
 
@@ -1047,15 +1130,66 @@ namespace Supervertaler.Core
                 lock (Gate) note = _movedUnsaved ?? ReadMovedNote();
                 if (note == null || note.Providers.Count == 0) return null;
 
+                // A note from before places were recorded, or one that names only
+                // places this build does not know, is about the shared file.
+                var places = note.Places.Count > 0 ? note.Places : new List<string> { PlaceShared };
+
                 var result = new PlainKeyImport { Imported = note.Providers.Count };
-                Compose(result, false, note.SetAside, true, MovedHeading(result.Imported),
-                    MovedBody(result.Imported, ReplacedNotice(note.Replaced)));
+                Compose(result, false, note.SetAside, MovedAdvice(result.Imported, places), MovedHeading(result.Imported),
+                    MovedBody(result.Imported, places, ReplacedNotice(note.Replaced)));
                 return result;
             }
             catch (Exception ex)
             {
                 Say("The notice about moved API keys could not be read: " + ex.GetType().Name + ": " + ex.Message);
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// For a product that has just taken its own readable copies of keys out
+        /// of its own settings - which it does only once <see cref="IsLocked"/>
+        /// says each is locked here. Adds them to what
+        /// <see cref="PendingMovedNotice"/> will tell the user, with where they
+        /// were kept, so the notice is true whichever product shows it and
+        /// whenever: "…in Sidekick's own folder…", not "…in your data folder…".
+        ///
+        /// <para><paramref name="place"/> is one of a closed list; nothing else
+        /// about the place is recorded. <paramref name="providerKeys"/> are the
+        /// providers whose copy was removed - ids or any of their names, never a
+        /// key. With none, nothing happens. Joins what is already remembered:
+        /// one notice, each provider counted once, each place named once. If the
+        /// note cannot be written it is kept for this session and that is logged.
+        /// Never throws.</para>
+        /// </summary>
+        public static void RememberMovedFrom(KeyPlace place, IEnumerable<string> providerKeys)
+        {
+            try
+            {
+                string token;
+                switch (place)
+                {
+                    case KeyPlace.SharedFile: token = PlaceShared; break;
+                    case KeyPlace.DataFolderSettings: token = PlaceData; break;
+                    case KeyPlace.SidekickFolder: token = PlaceSidekick; break;
+                    case KeyPlace.MemoQSettings: token = PlaceMemoQ; break;
+                    default: return;
+                }
+
+                var note = new MovedNote { Places = new List<string> { token } };
+                if (providerKeys != null)
+                    foreach (var providerKey in providerKeys)
+                    {
+                        var id = string.IsNullOrWhiteSpace(providerKey) ? null : Id(providerKey.Trim());
+                        if (!string.IsNullOrWhiteSpace(id) && !Has(note.Providers, id)) note.Providers.Add(id);
+                    }
+                if (note.Providers.Count == 0) return;
+
+                lock (Gate) RememberMoved(note);
+            }
+            catch (Exception ex)
+            {
+                Say("The notice about moved API keys could not be added to: " + ex.GetType().Name + ": " + ex.Message);
             }
         }
 
@@ -1086,45 +1220,61 @@ namespace Supervertaler.Core
         }
 
         /// <summary>
-        /// Adds a move to what is remembered. Called with the plain file still
-        /// held, which is what orders two products that start together. If the
-        /// note cannot be written it is kept in memory, so this product can still
-        /// show the notice in this session; that is logged.
+        /// Adds a move to what is remembered: read the note, add to it, write it
+        /// back. Done while the locked key file is held, the one lock every
+        /// writer of keys already takes (after the plain file, when it holds that
+        /// too), so two products adding at the same moment do not lose each
+        /// other's part. If the locked file cannot be held, the note is written
+        /// all the same. If the note cannot be written it is kept in memory, so
+        /// this product can still show the notice in this session; that is
+        /// logged. Call with <see cref="Gate"/> held.
         /// </summary>
         private static void RememberMoved(MovedNote now)
         {
+            var done = false;
             try
             {
-                var before = _movedUnsaved ?? ReadMovedNote();
-                if (before != null)
-                {
-                    foreach (var id in before.Providers)
-                        if (!Has(now.Providers, id)) now.Providers.Add(id);
-                    foreach (var id in before.Replaced)
-                        if (!Has(now.Replaced, id)) now.Replaced.Add(id);
-                    if (now.SetAside == null) now.SetAside = before.SetAside;
-                }
-
-                var path = MovedNoteFilePath;
-                var json = NewJson().Serialize(new Dictionary<string, object>
-                {
-                    { "_comment", "Supervertaler: API keys were moved to the locked key file and the user has not been told yet. Provider ids only, never a key. Removed once a product has shown the notice." },
-                    { "providers", now.Providers },
-                    { "replaced", now.Replaced },
-                    { "damaged", now.SetAside },
-                });
-                if (!string.IsNullOrEmpty(path)
-                    && AtomicFile.Write(path, new UTF8Encoding(false).GetBytes(json), replaceExisting: true, log: Say) == AtomicFile.Outcome.Written)
-                {
-                    _movedUnsaved = null;
-                    return;
-                }
-                Say("The notice about moved API keys could not be kept for later (" + path + " was not written): it can be shown in this session only.");
+                UpdateLocked(map => { done = true; JoinAndWriteMoved(now); return false; }, out _);
+                if (!done) JoinAndWriteMoved(now);
             }
             catch (Exception ex)
             {
                 Say("The notice about moved API keys could not be kept for later: " + ex.GetType().Name + ": " + ex.Message);
+                _movedUnsaved = now;
             }
+        }
+
+        private static void JoinAndWriteMoved(MovedNote now)
+        {
+            var before = _movedUnsaved ?? ReadMovedNote();
+            if (before != null)
+            {
+                foreach (var id in before.Providers)
+                    if (!Has(now.Providers, id)) now.Providers.Add(id);
+                foreach (var id in before.Replaced)
+                    if (!Has(now.Replaced, id)) now.Replaced.Add(id);
+                // A note written before places were recorded was about the shared file.
+                foreach (var place in before.Places.Count > 0 ? before.Places : new List<string> { PlaceShared })
+                    if (!Has(now.Places, place)) now.Places.Add(place);
+                if (now.SetAside == null) now.SetAside = before.SetAside;
+            }
+
+            var path = MovedNoteFilePath;
+            var json = NewJson().Serialize(new Dictionary<string, object>
+            {
+                { "_comment", "Supervertaler: API keys were moved to the locked key file and the user has not been told yet. Provider ids and place names only, never a key. Removed once a product has shown the notice." },
+                { "providers", now.Providers },
+                { "replaced", now.Replaced },
+                { "places", now.Places },
+                { "damaged", now.SetAside },
+            });
+            if (!string.IsNullOrEmpty(path)
+                && AtomicFile.Write(path, new UTF8Encoding(false).GetBytes(json), replaceExisting: true, log: Say) == AtomicFile.Outcome.Written)
+            {
+                _movedUnsaved = null;
+                return;
+            }
+            Say("The notice about moved API keys could not be kept for later (" + path + " was not written): it can be shown in this session only.");
             _movedUnsaved = now;
         }
 
@@ -1150,6 +1300,13 @@ namespace Supervertaler.Core
                 }
                 Take("providers", note.Providers);
                 Take("replaced", note.Replaced);
+
+                // Only places this build has words for; one it does not know is
+                // left out rather than guessed at.
+                var places = new List<string>();
+                Take("places", places);
+                foreach (var known in new[] { PlaceShared, PlaceData, PlaceSidekick, PlaceMemoQ })
+                    if (Has(places, known)) note.Places.Add(known);
                 if (entries.TryGetValue("damaged", out var aside)) note.SetAside = aside as string;
                 return note;
             }

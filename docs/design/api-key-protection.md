@@ -1248,6 +1248,116 @@ core is working on the old one" is an ordinary event, not a theoretical one.
 
     Tested at 15 providers; the note is a few hundred bytes and is read once per call.
 
+**The kept notice says where the keys were (29 Dec 2026)**
+
+23. **The gap.** The kept note recorded which providers were moved, not where their keys
+    had been readable, so `PendingMovedNotice()` always said "in your Supervertaler data
+    folder … the old file was removed … If your data folder has ever been synced". For a
+    key that was only in a product's own file – Sidekick's own folder, Workbench's or
+    Trados's settings in the data folder (a file that stays), memoQ's settings under
+    `%LOCALAPPDATA%` – that was untrue whenever another product, or a later start,
+    showed the notice.
+
+    **The rule.** The note records the places, from a closed list, and core builds the
+    words from the set. A product that has taken its own copies out of its own settings
+    says so with `ApiKeyStore.RememberMovedFrom(KeyPlace place, providerIds)`; core's own
+    import records the shared file. Places join like providers do, each once. Nothing a
+    product passes ends up in a sentence: the place is one of four tokens, and core has
+    the words. The note file gains `"places": ["shared", "sidekick"]`; a note without it
+    reads as the shared file; a token this build does not know is left out.
+
+    Adding to the note is read, add, write. It is done while the locked key file is
+    held, the one lock every writer of keys already takes, so two products adding at the
+    same moment do not lose each other's part (without it, three products reporting at
+    once kept a third of ninety providers; with it, all ninety).
+
+    **Decided here.** A place that is on this computer only brings no advice to replace
+    keys: memoQ's settings alone give one paragraph and no link. The advice appears when
+    at least one place is a folder that could have been synced or copied, and names that
+    folder. "Those keys" in the advice then means the keys of the notice as a whole: the
+    note does not record which key was in which place, and it would be a longer note and
+    a longer sentence to say so. One wording for "taken out of a file that stays": "the
+    old copies were removed" (Workbench's own notice said "the readable copies").
+
+    **Places** (the closed list; token in the note, who passes it, words in the notice)
+
+    | Token | `KeyPlace` | Passed by | In paragraph 1 | Could it have been synced? |
+    |---|---|---|---|---|
+    | `shared` | `SharedFile` | core's own import only | "in your Supervertaler data folder" | yes |
+    | `data` | `DataFolderSettings` | Supervertaler for Trados, Workbench | "in your Supervertaler data folder" | yes |
+    | `sidekick` | `SidekickFolder` | Sidekick | "in Sidekick's own folder" | yes |
+    | `memoq` | `MemoQSettings` | Supervertaler for memoQ | "in the settings of Supervertaler for memoQ on this computer" | no |
+
+    **How the notice is built from the set of places** (N = number of providers in the note)
+
+    - Heading, unchanged: "New: your API keys are now stored more safely." (one key: "New:
+      your API key is now stored more safely.")
+    - Paragraph 1: "Until now they were also kept as readable text <WHERE>. They are now
+      kept only on this computer, locked to your Windows sign-in. Your N keys were moved and
+      <REMOVED>. Nothing changes in how you work." One key: "Until now it was also kept as
+      readable text <WHERE>. It is now kept only on this computer, locked to your Windows
+      sign-in. Your key was moved and <REMOVED>. Nothing changes in how you work."
+    - <WHERE>: the places' words, each once, always in this order – data folder, Sidekick,
+      memoQ – joined as "A", "A and B", "A, B and C". `shared` and `data` are the same
+      folder and give "in your Supervertaler data folder" once.
+    - <REMOVED>: "the old file was removed" when the only place is `shared`; otherwise "the
+      old copies were removed" (one key: "the old copy was removed").
+    - Paragraph 2, the advice, with the link: "If <FOLDER> has ever been synced, shared or
+      copied to another computer or a cloud service, <LEFT> may still exist there, so it is
+      worth replacing those keys at the provider." (one key: "that key").
+      - <FOLDER>: "your data folder" when the data folder is among the places and Sidekick's
+        is not; "either folder" when both are; "that folder" when Sidekick's folder is the
+        only place; "Sidekick's own folder" when it is there with memoQ's settings only.
+      - <LEFT>: "the old file" when the only place is `shared`; otherwise "the old copies"
+        (one key: "the old copy").
+      - **No advice and no link** when memoQ's settings are the only place: they are on this
+        computer only. `LinkAfterParagraph` is then -1.
+    - The replaced-key sentence and the damaged-file paragraph follow as before.
+
+    **Every combination, word for word** (three keys)
+
+    1. `shared` only – Michael's approved text, unchanged: "Until now they were also kept as
+       readable text in your Supervertaler data folder. They are now kept only on this
+       computer, locked to your Windows sign-in. Your 3 keys were moved and the old file was
+       removed. Nothing changes in how you work." / "If your data folder has ever been
+       synced, shared or copied to another computer or a cloud service, the old file may
+       still exist there, so it is worth replacing those keys at the provider."
+    2. `data` only, or `shared` + `data`: "…in your Supervertaler data folder. … Your 3 keys
+       were moved and the old copies were removed. …" / "If your data folder has ever been
+       synced, shared or copied to another computer or a cloud service, the old copies may
+       still exist there, so it is worth replacing those keys at the provider."
+    3. `sidekick` only: "Until now they were also kept as readable text in Sidekick's own
+       folder. They are now kept only on this computer, locked to your Windows sign-in. Your
+       3 keys were moved and the old copies were removed. Nothing changes in how you work." /
+       "If that folder has ever been synced, shared or copied to another computer or a cloud
+       service, the old copies may still exist there, so it is worth replacing those keys at
+       the provider."
+    4. `memoq` only: "Until now they were also kept as readable text in the settings of
+       Supervertaler for memoQ on this computer. They are now kept only on this computer,
+       locked to your Windows sign-in. Your 3 keys were moved and the old copies were
+       removed. Nothing changes in how you work." No second paragraph, no link.
+    5. data folder (`shared` or `data`) + `sidekick`: "…in your Supervertaler data folder and
+       in Sidekick's own folder. … the old copies were removed. …" / "If either folder has
+       ever been synced, shared or copied to another computer or a cloud service, the old
+       copies may still exist there, so it is worth replacing those keys at the provider."
+    6. data folder + `memoq`: "…in your Supervertaler data folder and in the settings of
+       Supervertaler for memoQ on this computer. … the old copies were removed. …" / "If your
+       data folder has ever been synced, … the old copies may still exist there, …"
+    7. `sidekick` + `memoq`: "…in Sidekick's own folder and in the settings of Supervertaler
+       for memoQ on this computer. … the old copies were removed. …" / "If Sidekick's own
+       folder has ever been synced, … the old copies may still exist there, …"
+    8. data folder + `sidekick` + `memoq`: "…in your Supervertaler data folder, in Sidekick's
+       own folder and in the settings of Supervertaler for memoQ on this computer. … the old
+       copies were removed. …" / "If either folder has ever been synced, … the old copies may
+       still exist there, …"
+
+    One key, Sidekick only, as the model for every singular: "Until now it was also kept as
+    readable text in Sidekick's own folder. It is now kept only on this computer, locked to
+    your Windows sign-in. Your key was moved and the old copy was removed. Nothing changes in
+    how you work." / "If that folder has ever been synced, shared or copied to another
+    computer or a cloud service, the old copy may still exist there, so it is worth replacing
+    that key at the provider."
+
 **For Michael to decide** (described, not changed)
 
 *b. Every lookup reads the locked file from disk.* `Get`, `Status`, `MissingKeyMessage`
