@@ -1198,6 +1198,56 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     in point 18 the notice that the replaced-key sentence was shown after. What those
     points say happens is unchanged; only the words are.
 
+**The "keys were moved" notice is kept until it has been shown (29 Dec 2026)**
+
+22. **The gap.** `ImportPlainFile()` returns notice A once, to the start that moved the
+    keys, and core kept nothing. A product shows it in its settings window; a user who
+    did not open that window in that session never saw it, because at the next start
+    there is no plain file and the import has nothing to say. Most users open the AI
+    settings rarely, so most would have missed the one message that tells them a key
+    that sat in a synced folder is worth replacing.
+
+    **The rule.** A successful move is remembered until a product has actually shown the
+    notice, once per Windows account on this computer:
+
+    - When an import ends as A (keys moved, old file removed), core writes
+      `api-keys.moved.json` beside the locked file (`%APPDATA%\Supervertaler`, not the
+      data folder, so not synced). It holds the provider ids that were moved, the ids
+      whose saved key was replaced, and the path of a damaged locked file set aside on
+      the way. Never any part of a key. Written by temporary file and rename, while the
+      plain file is still held, so products starting together write it one after the
+      other.
+    - `ApiKeyStore.PendingMovedNotice()` gives the notice built from that file, in the
+      same parts as an import result, or null. Fetching it changes nothing and logs
+      nothing.
+    - `ApiKeyStore.MovedNoticeSeen()` removes the file. A product calls it when the
+      notice has actually been on screen.
+    - Keys moved by a later start before the notice was seen join the same note: one
+      notice, each provider counted once, every replaced key named.
+    - Whichever Supervertaler product gets to it first shows it, and no other does. The
+      move happened once on this computer, so it is told once on this computer.
+    - Outcomes B to E are not kept. The file they are about is still there, so every
+      start's `ImportPlainFile()` finds and reports them again.
+
+    **When it goes wrong.**
+
+    - *The note cannot be written:* the move still counts. The note is held in memory, so
+      this product can show the notice until it closes; the log says "it can be shown in
+      this session only".
+    - *The note cannot be removed:* logged; the notice is shown once more.
+    - *The note is damaged:* not shown; logged; the next move writes a good one over it.
+    - *A product is killed in the instant between removing the plain file and writing the
+      note* (a few milliseconds): the notice is lost. Writing the note first would
+      instead leave a note saying "the old file was removed" when the removal then
+      failed, which is worse because it is untrue.
+    - *Two products show it in the same instant,* each having read the note before the
+      other removed it: it is seen twice. Harmless.
+    - *A move happens while one product is showing the notice:* the note may be written
+      again just after it was removed, and the notice is then shown once more, with the
+      later keys in it. Nothing is lost.
+
+    Tested at 15 providers; the note is a few hundred bytes and is read once per call.
+
 **For Michael to decide** (described, not changed)
 
 *b. Every lookup reads the locked file from disk.* `Get`, `Status`, `MissingKeyMessage`

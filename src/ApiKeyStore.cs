@@ -174,7 +174,11 @@ namespace Supervertaler.Core
         /// redirect both, or it writes the user's own locked file - and the import
         /// replaces entries there with the test's keys.</para>
         /// </summary>
-        internal static void RedirectLockedFile(string path) => _lockedFileRedirect = path;
+        internal static void RedirectLockedFile(string path)
+        {
+            _lockedFileRedirect = path;
+            lock (Gate) _movedUnsaved = null;   // belongs to the folder just left
+        }
 
         /// <summary>
         /// Where core reports what the user is not shown: a key Windows would not
@@ -756,6 +760,7 @@ namespace Supervertaler.Core
 
             string setAside = null;
             var said = "";   // which keys already saved here the file's keys replaced
+            List<string> replacedIds = null;
             if (keys.Count > 0)
             {
                 var why = LockAndReadBack(keys, out setAside, out var replaced);
@@ -765,6 +770,7 @@ namespace Supervertaler.Core
                     return;
                 }
                 result.Imported = keys.Count;
+                replacedIds = replaced;
                 said = ReplacedNotice(replaced);
             }
 
@@ -818,15 +824,13 @@ namespace Supervertaler.Core
             }
 
             if (n > 0)
-                Report(result, false, plainPath, setAside, true,
-                    one ? "New: your API key is now stored more safely." : "New: your API keys are now stored more safely.",
-                    (one
-                        ? "Until now it was also kept as readable text in your Supervertaler data folder. "
-                          + "It is now kept only on this computer, " + LockedToSignIn + ". Your key was moved"
-                        : "Until now they were also kept as readable text in your Supervertaler data folder. "
-                          + "They are now kept only on this computer, " + LockedToSignIn + ". Your " + Number(n) + " keys were moved")
-                    + " and the old file was removed. Nothing changes in how you work."
-                    + said);
+            {
+                Report(result, false, plainPath, setAside, true, MovedHeading(n), MovedBody(n, said));
+
+                // Still inside the hold on the plain file, so two products starting
+                // together write this one after the other.
+                RememberMoved(new MovedNote { Providers = new List<string>(keys.Keys), Replaced = replacedIds ?? new List<string>(), SetAside = setAside });
+            }
             else if (setAside != null)
             {
                 result.Notice = DamagedNotice(setAside);
@@ -860,7 +864,7 @@ namespace Supervertaler.Core
                     if (sealedKey.Length == 0) { refused++; continue; }
                     map[entry.Key] = sealedKey;
                     changed = true;
-                    if (!string.IsNullOrWhiteSpace(had)) over.Add(NameOf(entry.Key));
+                    if (!string.IsNullOrWhiteSpace(had)) over.Add(entry.Key);
                 }
                 return changed;
             }, out setAside);
@@ -911,9 +915,16 @@ namespace Supervertaler.Core
         /// the place of a different one already saved on this computer; empty when
         /// none did. Provider names only, never any part of a key.
         /// </summary>
-        private static string ReplacedNotice(List<string> names)
+        private static string ReplacedNotice(IEnumerable<string> ids)
         {
-            if (names == null || names.Count == 0) return "";
+            var names = new List<string>();
+            if (ids != null)
+                foreach (var id in ids)
+                {
+                    var name = NameOf(id);
+                    if (!names.Contains(name)) names.Add(name);
+                }
+            if (names.Count == 0) return "";
             var list = JoinNames(names);
             return names.Count == 1
                 ? " It replaced the " + list + " key saved on this computer with the one from the file."
@@ -936,6 +947,26 @@ namespace Supervertaler.Core
         private static PlainKeyImport Report(PlainKeyImport result, bool failed, string plainPath, string setAside,
             bool wereReadable, string heading, string body)
         {
+            Compose(result, failed, setAside, wereReadable, heading, body);
+            Say(result.Notice + " [file: " + plainPath + "; keys moved: " + Number(result.Imported) + "]");
+            return result;
+        }
+
+        private static string MovedHeading(int n) =>
+            n == 1 ? "New: your API key is now stored more safely." : "New: your API keys are now stored more safely.";
+
+        private static string MovedBody(int n, string said) =>
+            (n == 1
+                ? "Until now it was also kept as readable text in your Supervertaler data folder. "
+                  + "It is now kept only on this computer, " + LockedToSignIn + ". Your key was moved"
+                : "Until now they were also kept as readable text in your Supervertaler data folder. "
+                  + "They are now kept only on this computer, " + LockedToSignIn + ". Your " + Number(n) + " keys were moved")
+            + " and the old file was removed. Nothing changes in how you work."
+            + said;
+
+        private static void Compose(PlainKeyImport result, bool failed, string setAside,
+            bool wereReadable, string heading, string body)
+        {
             var paragraphs = new List<string> { body };
             if (wereReadable)
             {
@@ -952,8 +983,183 @@ namespace Supervertaler.Core
             result.Heading = heading;
             result.Paragraphs = paragraphs;
             result.Notice = heading + " " + string.Join(" ", paragraphs);
-            Say(result.Notice + " [file: " + plainPath + "; keys moved: " + Number(result.Imported) + "]");
-            return result;
+        }
+
+        // ─── The "your keys were moved" notice, kept until it has been shown ─────
+
+        /// <summary>
+        /// What is remembered of keys that were moved, until a product has shown
+        /// the user the notice: which providers, which of them had a saved key
+        /// replaced, and a damaged locked file set aside on the way. Ids and a
+        /// path; never any part of a key.
+        /// </summary>
+        private sealed class MovedNote
+        {
+            public List<string> Providers = new List<string>();
+            public List<string> Replaced = new List<string>();
+            public string SetAside;
+        }
+
+        // A note that could not be written to disk: kept for this session, so the
+        // notice is at least shown by this product before it closes.
+        private static MovedNote _movedUnsaved;
+
+        /// <summary>
+        /// The file that remembers a move nobody has been told about yet, beside
+        /// the locked file - per Windows account, outside the data folder, so it is
+        /// not synced. Null when there is no locked file path.
+        /// </summary>
+        internal static string MovedNoteFilePath
+        {
+            get
+            {
+                var locked = LockedFilePath;
+                return string.IsNullOrEmpty(locked) ? null : Path.Combine(Path.GetDirectoryName(locked), "api-keys.moved.json");
+            }
+        }
+
+        /// <summary>
+        /// The notice that this account's API keys were moved out of the plain
+        /// file (design note §7, M4), if no product has shown it yet; null when
+        /// there is nothing to show. The start that moves the keys is rarely the
+        /// moment the user is looking at a settings window, so the notice is kept
+        /// - beside the locked file, without any key - until a product can show
+        /// it and says so with <see cref="MovedNoticeSeen"/>.
+        ///
+        /// <para>Ask whenever the product is able to show a notice; show what
+        /// comes back exactly as an <see cref="ImportPlainFile"/> result (heading,
+        /// paragraphs, link); then call <see cref="MovedNoticeSeen"/>. Any
+        /// Supervertaler product on this computer may be the one that shows it,
+        /// and it is then shown by no other. Keys moved by a later start, before
+        /// the notice was seen, are part of the same notice: one notice, one
+        /// count. Reads one small file; never throws, never logs the notice
+        /// again.</para>
+        ///
+        /// <para>An import that did not go through is not kept here: it is found
+        /// again, and reported again, by <see cref="ImportPlainFile"/> at every
+        /// start.</para>
+        /// </summary>
+        public static PlainKeyImport PendingMovedNotice()
+        {
+            try
+            {
+                MovedNote note;
+                lock (Gate) note = _movedUnsaved ?? ReadMovedNote();
+                if (note == null || note.Providers.Count == 0) return null;
+
+                var result = new PlainKeyImport { Imported = note.Providers.Count };
+                Compose(result, false, note.SetAside, true, MovedHeading(result.Imported),
+                    MovedBody(result.Imported, ReplacedNotice(note.Replaced)));
+                return result;
+            }
+            catch (Exception ex)
+            {
+                Say("The notice about moved API keys could not be read: " + ex.GetType().Name + ": " + ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Says the user has now been shown <see cref="PendingMovedNotice"/>, on
+        /// screen: it is not offered again, by this product or any other. Call it
+        /// when the notice has actually been in front of the user - the window
+        /// that shows it has opened - not when it was merely fetched. Harmless
+        /// when there was none. If the note cannot be removed (logged), the notice
+        /// is shown once more. Never throws.
+        /// </summary>
+        public static void MovedNoticeSeen()
+        {
+            lock (Gate)
+            {
+                _movedUnsaved = null;
+                var path = MovedNoteFilePath;
+                try
+                {
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path);
+                }
+                catch (Exception ex)
+                {
+                    Say(Path.GetFileName(path) + " could not be removed (" + ex.GetType().Name + ": " + Sentence(ex.Message)
+                        + "): the notice about moved API keys will be shown once more.");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adds a move to what is remembered. Called with the plain file still
+        /// held, which is what orders two products that start together. If the
+        /// note cannot be written it is kept in memory, so this product can still
+        /// show the notice in this session; that is logged.
+        /// </summary>
+        private static void RememberMoved(MovedNote now)
+        {
+            try
+            {
+                var before = _movedUnsaved ?? ReadMovedNote();
+                if (before != null)
+                {
+                    foreach (var id in before.Providers)
+                        if (!Has(now.Providers, id)) now.Providers.Add(id);
+                    foreach (var id in before.Replaced)
+                        if (!Has(now.Replaced, id)) now.Replaced.Add(id);
+                    if (now.SetAside == null) now.SetAside = before.SetAside;
+                }
+
+                var path = MovedNoteFilePath;
+                var json = NewJson().Serialize(new Dictionary<string, object>
+                {
+                    { "_comment", "Supervertaler: API keys were moved to the locked key file and the user has not been told yet. Provider ids only, never a key. Removed once a product has shown the notice." },
+                    { "providers", now.Providers },
+                    { "replaced", now.Replaced },
+                    { "damaged", now.SetAside },
+                });
+                if (!string.IsNullOrEmpty(path)
+                    && AtomicFile.Write(path, new UTF8Encoding(false).GetBytes(json), replaceExisting: true, log: Say) == AtomicFile.Outcome.Written)
+                {
+                    _movedUnsaved = null;
+                    return;
+                }
+                Say("The notice about moved API keys could not be kept for later (" + path + " was not written): it can be shown in this session only.");
+            }
+            catch (Exception ex)
+            {
+                Say("The notice about moved API keys could not be kept for later: " + ex.GetType().Name + ": " + ex.Message);
+            }
+            _movedUnsaved = now;
+        }
+
+        private static bool Has(List<string> ids, string id) =>
+            ids.FindIndex(have => string.Equals(have, id, StringComparison.OrdinalIgnoreCase)) >= 0;
+
+        /// <summary>The note on disk, or null when there is none or it cannot be read (logged; never thrown).</summary>
+        private static MovedNote ReadMovedNote()
+        {
+            var path = MovedNoteFilePath;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            try
+            {
+                if (!(NewJson().DeserializeObject(AtomicFile.ReadAllText(path)) is IDictionary<string, object> entries))
+                    throw new FormatException("not a JSON object");
+
+                var note = new MovedNote();
+                void Take(string field, List<string> into)
+                {
+                    if (!entries.TryGetValue(field, out var value) || !(value is System.Collections.IEnumerable list) || value is string) return;
+                    foreach (var item in list)
+                        if (item is string id && !string.IsNullOrWhiteSpace(id) && !Has(into, id)) into.Add(id);
+                }
+                Take("providers", note.Providers);
+                Take("replaced", note.Replaced);
+                if (entries.TryGetValue("damaged", out var aside)) note.SetAside = aside as string;
+                return note;
+            }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+            catch (Exception ex)
+            {
+                Say(Path.GetFileName(path) + " could not be read (" + ex.GetType().Name + ": " + Sentence(ex.Message) + "); the notice about moved API keys is not shown.");
+                return null;
+            }
         }
 
         /// <summary>

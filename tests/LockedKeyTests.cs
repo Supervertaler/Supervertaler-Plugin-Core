@@ -1237,6 +1237,183 @@ namespace Supervertaler.Core.Tests
         }
 
         /// <summary>
+        /// The start that moves the keys is rarely the moment the user is looking
+        /// at a settings window, so the notice that they were moved - the one that
+        /// says a key may be worth replacing - is kept beside the locked file until
+        /// a product has shown it and said so. Kept without any key; one notice
+        /// however many starts moved keys meanwhile; shown by whichever product
+        /// gets to it first and by no other. A move that did not go through is not
+        /// kept: every start finds and reports that again.
+        /// </summary>
+        public static void TheMovedNotice_IsKeptUntilAProductHasShownIt()
+        {
+            using (var s = new KeyScene())
+            {
+                var note = ApiKeyStore.MovedNoteFilePath;
+                Assert.Equal(Path.Combine(s.LockedDir, "api-keys.moved.json"), note, "the note is beside the locked file, not in the data folder");
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null, "nothing moved, nothing to show");
+                ApiKeyStore.MovedNoticeSeen();   // harmless when there is none
+
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(!import.Failed && import.Imported == 2, "two keys moved");
+
+                // A later start: nothing to import any more, and the import says nothing.
+                Assert.True(ApiKeyStore.ImportPlainFile().Notice == null, "the next start's import has nothing to say");
+
+                var pending = ApiKeyStore.PendingMovedNotice();
+                Assert.True(pending != null, "but the notice is still there to be shown");
+                Assert.Equal(import.Notice, pending.Notice, "the same words");
+                Assert.Equal(M4(2, s.PlainPath), pending.Notice, "M4 for two keys");
+                Assert.Equal(import.Heading, pending.Heading, "the same heading");
+                Assert.True(pending.Paragraphs.SequenceEqual(import.Paragraphs), "the same paragraphs");
+                Assert.True(pending.LinkText == ApiKeyStore.KeysMovedHelpLinkText && pending.LinkUrl == ApiKeyStore.KeysMovedHelpUrl && pending.LinkAfterParagraph == 1, "the same link, in the same place");
+                Assert.True(!pending.Failed && pending.Imported == 2, "and the same count");
+
+                Assert.Equal(pending.Notice, ApiKeyStore.PendingMovedNotice().Notice, "fetching it does not use it up");
+                Assert.Equal(1, s.Log().Split('|').Count(l => l.Contains("New: your API keys")), "nor log it again: " + s.Log());
+
+                var text = File.ReadAllText(note);
+                Assert.True(text.Contains("\"claude\"") && text.Contains("\"openai\""), "the note names the providers: " + text);
+                Assert.True(!text.Contains(K1) && !text.Contains("sk-test") && !text.Contains("sk-ant"), "and holds no key: " + text);
+                Assert.Equal(0, Directory.GetFiles(Path.GetDirectoryName(s.PlainPath)).Length, "nothing about it is in the data folder");
+
+                ApiKeyStore.MovedNoticeSeen();
+                Assert.True(!File.Exists(note), "once a product says it was shown, the note is gone");
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null, "and no product is offered it again");
+                ApiKeyStore.MovedNoticeSeen();
+                Assert.True(!s.LoggedAny(K1), "no key in the log");
+            }
+
+            using (var s = new KeyScene())   // keys moved by two starts before anyone looked: one notice, one count
+            {
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                ApiKeyStore.ImportPlainFile();
+                s.WritePlain(Locked.Json("anthropic", K2, "gemini", "AIza-test-G1"));
+                var second = ApiKeyStore.ImportPlainFile();
+                Assert.Equal(M4(2, s.PlainPath, " It replaced the Anthropic key saved on this computer with the one from the file."), second.Notice, "the second start's own result is about its own file");
+
+                var pending = ApiKeyStore.PendingMovedNotice();
+                Assert.Equal(3, pending.Imported, "three providers in all, the one in both files counted once");
+                Assert.Equal(M4(3, s.PlainPath, " It replaced the Anthropic key saved on this computer with the one from the file."), pending.Notice, "one notice for both, with the key that was replaced");
+                ApiKeyStore.MovedNoticeSeen();
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null, "seen once, gone");
+            }
+
+            using (var s = new KeyScene())   // a damaged locked file set aside on the way is part of what is kept
+            {
+                s.WriteLockedBytes(DamagedLockedFile());
+                s.WritePlain(Locked.Json("claude", K1));
+                var import = ApiKeyStore.ImportPlainFile();
+                var pending = ApiKeyStore.PendingMovedNotice();
+                Assert.Equal(import.Notice, pending.Notice, "M4 and M6, as the import gave them");
+                Assert.True(pending.Paragraphs.Count == 3 && pending.Paragraphs[2] == M6(s.SetAside()[0]) && pending.LinkAfterParagraph == 1, "M6 last, the link still under the advice");
+            }
+
+            using (var s = new KeyScene())   // what did not go through is not kept: the next start reports it again
+            {
+                s.WritePlain(Locked.Json("claude", K1));
+                using (new FileStream(s.PlainPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Assert.True(ApiKeyStore.ImportPlainFile().Failed, "an import that failed");
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null && !File.Exists(ApiKeyStore.MovedNoteFilePath), "is not kept");
+
+                s.WritePlain(Locked.Json("anthropic", K1, "claude", K2, "openai", "sk-test-O1"));
+                var clash = ApiKeyStore.ImportPlainFile();
+                Assert.True(clash.Failed && clash.Imported == 1, "a file left in place, one key moved");
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null, "is not kept either: it is reported at every start until the file is put right");
+
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1"));
+                File.SetAttributes(s.PlainPath, FileAttributes.ReadOnly);
+                try { Assert.True(ApiKeyStore.ImportPlainFile().Failed && ApiKeyStore.PendingMovedNotice() == null, "nor is a file that could not be removed"); }
+                finally { File.SetAttributes(s.PlainPath, FileAttributes.Normal); }
+                Assert.True(!ApiKeyStore.ImportPlainFile().Failed, "once it can be removed, the move is complete");
+                Assert.Equal(M4(2, s.PlainPath), ApiKeyStore.PendingMovedNotice().Notice, "and then the notice is kept");
+            }
+        }
+
+        /// <summary>
+        /// The ways keeping the notice can go wrong. It cannot be written: this
+        /// product can still show it in this session, and the log says so. It
+        /// cannot be removed: it is shown once more. It is damaged: it is not
+        /// shown, the log says so, and the next move writes a good one. None of
+        /// these throws, and none stops the import.
+        /// </summary>
+        public static void TheMovedNotice_WhenItCannotBeKeptOrRemoved()
+        {
+            using (var s = new KeyScene())   // cannot be written: a folder is where the note should go
+            {
+                Directory.CreateDirectory(ApiKeyStore.MovedNoteFilePath);
+                s.WritePlain(Locked.Json("claude", K1));
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(!import.Failed && import.Imported == 1 && !File.Exists(s.PlainPath), "the move itself went through");
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "and the key works");
+                Assert.True(s.LoggedAny("could not be kept for later") && s.LoggedAny("in this session only"), "the log says the notice is for this session only: " + s.Log());
+                Assert.Equal(M4(1, s.PlainPath), ApiKeyStore.PendingMovedNotice()?.Notice, "this product can still show it");
+                ApiKeyStore.MovedNoticeSeen();
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null, "and once shown it is gone");
+                Assert.True(!s.LoggedAny(K1), "no key in the log");
+            }
+
+            using (var s = new KeyScene())   // cannot be removed: shown once more
+            {
+                s.WritePlain(Locked.Json("claude", K1));
+                ApiKeyStore.ImportPlainFile();
+                var note = ApiKeyStore.MovedNoteFilePath;
+                File.SetAttributes(note, FileAttributes.ReadOnly);
+                try
+                {
+                    ApiKeyStore.MovedNoticeSeen();
+                    Assert.True(s.LoggedAny("api-keys.moved.json could not be removed") && s.LoggedAny("will be shown once more"), "the log says so: " + s.Log());
+                    Assert.Equal(M4(1, s.PlainPath), ApiKeyStore.PendingMovedNotice()?.Notice, "the notice is offered once more");
+                }
+                finally { File.SetAttributes(note, FileAttributes.Normal); }
+                ApiKeyStore.MovedNoticeSeen();
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null && !File.Exists(note), "and then it is gone");
+            }
+
+            using (var s = new KeyScene())   // damaged: not shown, logged, replaced by the next move
+            {
+                Directory.CreateDirectory(s.LockedDir);
+                File.WriteAllText(ApiKeyStore.MovedNoteFilePath, "{ \"providers\": [\"clau");
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null, "a note that cannot be read is not shown");
+                Assert.True(s.LoggedAny("api-keys.moved.json could not be read"), "and the log says so: " + s.Log());
+
+                File.WriteAllText(ApiKeyStore.MovedNoteFilePath, "{ \"providers\": \"claude\", \"replaced\": 7 }");
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null, "nor one that names no providers");
+
+                s.WritePlain(Locked.Json("openai", "sk-test-O1"));
+                Assert.True(!ApiKeyStore.ImportPlainFile().Failed, "the next move goes through");
+                Assert.Equal(M4(1, s.PlainPath), ApiKeyStore.PendingMovedNotice()?.Notice, "and writes a good note over it");
+            }
+        }
+
+        /// <summary>
+        /// Three products starting together: one moves the keys, and the notice is
+        /// there once, with the one count - not lost because the product that
+        /// moved them has closed, and not three times.
+        /// </summary>
+        public static void TheMovedNotice_ThreeProductsStartingAtOnce_OneNotice()
+        {
+            using (var s = new KeyScene())
+            {
+                var pairs = Enumerable.Range(0, 15).SelectMany(n => new[] { "p" + n, "sk-plain-" + n }).ToArray();
+                s.WritePlain(Locked.Json(pairs));
+
+                var go = Path.Combine(s.Dir, "go");
+                var results = Program.RunChildren(3, i => $"--import-once \"{s.Dir}\" \"{go}\"", go);
+                Assert.Equal(1, results.Count(x => x == "imported=15 failed=False"), "one product moved the keys: " + string.Join(" / ", results));
+
+                // This process is a fourth product, opened later: it is the one that shows it.
+                Assert.Equal(1, Directory.GetFiles(s.LockedDir, "api-keys.moved*").Length, "one note, no temporary file left");
+                var pending = ApiKeyStore.PendingMovedNotice();
+                Assert.True(pending != null && pending.Imported == 15, "the notice is waiting, with the one count");
+                Assert.Equal(M4(15, s.PlainPath), pending.Notice, "M4 for fifteen keys");
+                ApiKeyStore.MovedNoticeSeen();
+                Assert.True(ApiKeyStore.PendingMovedNotice() == null && !File.Exists(ApiKeyStore.MovedNoteFilePath), "shown here, so shown nowhere else");
+            }
+        }
+
+        /// <summary>
         /// Design note §8, test 6: a truncated locked file is damaged - every key in it
         /// unreadable, with a message naming the file - and at the next write it is
         /// set aside, byte for byte, never overwritten, and reported with M6.
