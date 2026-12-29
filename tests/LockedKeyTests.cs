@@ -926,6 +926,68 @@ namespace Supervertaler.Core.Tests
         }
 
         /// <summary>
+        /// "Is there a key to use" and "is it locked here" are two questions.
+        /// <c>Status</c> answers the first, and says Present for a key that is so
+        /// far only in a plain file - also after an import that failed and locked
+        /// nothing. A product that cleared its own copy on that answer would leave
+        /// the user with the plain file as the only place the key exists.
+        /// <c>IsLocked</c> answers the second, and only that one may be used to
+        /// decide to clear a copy.
+        /// </summary>
+        public static void IsLocked_IsTrueOnlyForAKeyLockedAndReadableHere()
+        {
+            using (var s = new KeyScene())
+            {
+                // An import that fails and locks nothing: the locked file's folder cannot be made.
+                var realLocked = s.LockedPath;
+                File.WriteAllText(Path.Combine(s.Dir, "in-the-way"), "");
+                ApiKeyStore.RedirectLockedFile(Path.Combine(s.Dir, "in-the-way", "api-keys.locked.json"));
+                s.WritePlain(Locked.Json("claude", K1));
+
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(import.Failed && import.Imported == 0 && File.Exists(s.PlainPath), "the import failed and the plain file is still there: " + import.Notice);
+                Assert.Equal(ApiKeyStatus.Present, ApiKeyStore.Status("claude"), "the key is there to use, from the plain file");
+                Assert.Equal(K1, ApiKeyStore.Get("claude"), "and is used");
+                Assert.True(!ApiKeyStore.IsLocked("claude"), "but it is not locked: a product must keep its own copy");
+
+                ApiKeyStore.RedirectLockedFile(realLocked);
+                Assert.True(!ApiKeyStore.IsLocked("claude"), "nor before the import has run at all");
+                Assert.True(!ApiKeyStore.ImportPlainFile().Failed, "the next start's import goes through");
+                Assert.True(ApiKeyStore.IsLocked("claude"), "now it is locked and readable");
+                Assert.True(ApiKeyStore.IsLocked("anthropic") && ApiKeyStore.IsLocked(" Claude "), "under any of the provider's names");
+                Assert.True(!ApiKeyStore.IsLocked("openai") && !ApiKeyStore.IsLocked("") && !ApiKeyStore.IsLocked(null), "a provider with no key, or no provider, is not");
+            }
+
+            using (var s = new KeyScene())
+            {
+                var mine = ApiKeyStore.PrivateId("trados", "custom_openai", "Acme server");
+                s.WriteLocked(Locked.Json("claude", Locked.LockedElsewhere(K1), "openai", Locked.Tampered("sk-test-O1"),
+                    "gemini", Locked.Lock("AIza-test-G1"), "mistral", "", mine, Locked.Lock("acme-test-A1")));
+                Assert.Equal(ApiKeyStatus.Unreadable, ApiKeyStore.Status("claude"), "a key locked under another sign-in is unreadable");
+                Assert.True(!ApiKeyStore.IsLocked("claude"), "and not locked-and-readable: the product's own copy is the only one that works");
+                Assert.True(!ApiKeyStore.IsLocked("openai"), "nor is a tampered entry");
+                Assert.True(!ApiKeyStore.IsLocked("mistral"), "nor an empty one");
+                Assert.True(ApiKeyStore.IsLocked("gemini"), "a readable one beside them is");
+                Assert.True(ApiKeyStore.IsLocked(mine), "and so is a product's private id");
+
+                // A readable plain key beside an unreadable locked one: usable, still not locked.
+                s.WritePlain("{\n  \"claude\": \"" + K2 + "\",\n}");   // not valid JSON, so the import keeps the file
+                Assert.Equal(ApiKeyStatus.Present, ApiKeyStore.Status("claude"), "present, from the plain file");
+                Assert.True(!ApiKeyStore.IsLocked("claude"), "not locked until an import has locked it");
+                ApiKeyStore.ImportPlainFile();
+                Assert.True(File.Exists(s.PlainPath) && ApiKeyStore.IsLocked("claude"), "locked once the import has, whether or not the file could go");
+            }
+
+            using (var s = new KeyScene())
+            {
+                var whole = new UTF8Encoding(false).GetBytes(Locked.Json("claude", Locked.Lock(K1)));
+                s.WriteLockedBytes(whole.Take(whole.Length - 10).ToArray());
+                Assert.True(!ApiKeyStore.IsLocked("claude"), "a damaged locked file holds nothing a product can rely on");
+                Assert.True(!s.LoggedAny(K1), "no key in the log");
+            }
+        }
+
+        /// <summary>
         /// Design note §8, test 6: a truncated locked file is damaged - every key in it
         /// unreadable, with a message naming the file - and at the next write it is
         /// set aside, byte for byte, never overwritten, and reported with M6.

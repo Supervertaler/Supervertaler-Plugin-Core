@@ -205,8 +205,44 @@ namespace Supervertaler.Core
             return found.Status == ApiKeyStatus.Present ? found.Key : null;
         }
 
-        /// <summary>Present, absent or unreadable, by the step-2 read rule. Never throws.</summary>
+        /// <summary>
+        /// Present, absent or unreadable, by the step-2 read rule: whether there is
+        /// a key to USE. Present does not mean locked - a key that so far exists
+        /// only in a plain file that has not been imported, or whose import failed,
+        /// is present too. To decide whether a product may clear its own copy of a
+        /// key, ask <see cref="IsLocked"/>. Never throws.
+        /// </summary>
         public static ApiKeyStatus Status(string providerKey) => Find(providerKey).Status;
+
+        /// <summary>
+        /// True only when the locked file on this computer holds a key for this
+        /// provider (or private id) that this Windows account can unlock. False for
+        /// a key that is only in a plain file, for an entry that cannot be unlocked,
+        /// for a damaged or unavailable locked file, and for no key at all.
+        ///
+        /// <para>This is the one question a product asks before it clears its own
+        /// copy of a key: clear it only when this is true. <see cref="Status"/> is
+        /// not enough for that, because it also answers Present for a key read from
+        /// a plain file - and after an import that failed, nothing is locked yet.
+        /// Reads the locked file once; never throws.</para>
+        /// </summary>
+        public static bool IsLocked(string providerKey)
+        {
+            try
+            {
+                var id = Id(providerKey);
+                if (string.IsNullOrWhiteSpace(id)) return false;
+                var read = ReadLocked(LockedFilePath);
+                return read.Why == Problem.None
+                    && read.Map.TryGetValue(id, out var blob) && !string.IsNullOrWhiteSpace(blob)
+                    && DpapiSecret.TryUnprotect(blob, out var key, out _) && !string.IsNullOrEmpty(key);
+            }
+            catch (Exception ex)
+            {
+                Say("API key check failed: " + ex.GetType().Name + ": " + ex.Message);
+                return false;
+            }
+        }
 
         /// <summary>
         /// The sentence to show when an action needs a provider's key and has none to
@@ -517,9 +553,11 @@ namespace Supervertaler.Core
         /// key for a provider - readable here or not - that one is the newer. Returns
         /// how many were added.
         ///
-        /// <para>A product may clear its own copy of a key once
-        /// <see cref="Status"/> says that key is present here. Call it after
-        /// <see cref="ImportPlainFile"/>.</para>
+        /// <para>A product may clear its own copy of a key only when
+        /// <see cref="IsLocked"/> says that key is locked and readable here - not
+        /// when <see cref="Status"/> says Present, which is also true of a key that
+        /// is still only in a plain file. This method clears nothing itself. Call
+        /// it after <see cref="ImportPlainFile"/>.</para>
         /// </summary>
         public static int MigrateFrom(AiApiKeys local)
         {

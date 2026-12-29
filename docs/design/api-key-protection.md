@@ -882,7 +882,8 @@ step 2.
   must show a failed save.
 - `MigrateFrom(local)` now locks a product's own keys into the locked file, never the
   plain one, and still never past a key either file holds. A product may clear its own
-  copy of a key once `Status(id)` is `Present`.
+  copy of a key only when `IsLocked(id)` is true (point 19 below; this line first said
+  "once `Status(id)` is `Present`", which was not enough).
 - `Get`, `Status`, `MissingKeyMessage`, `UnreadableKeyNote`, `PrivateId`, `Load`,
   `FilePath`, `LockedFilePath`, `Log`, `CheckShape`: unchanged. `Load()` is the plain
   file only, normally empty now.
@@ -1033,6 +1034,24 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     start's import then says which key it replaced. The alternatives not taken – fill
     gaps only, compare ages – stay available if a stale file ever turns up in practice.
 
+**Clearing a product's own copy: `IsLocked`, not `Status` (29 Dec 2026)**
+
+19. **A product clears its own copy of a key only when that key is locked and readable
+    here: `ApiKeyStore.IsLocked(id)` is true.** The rule first read "once `Status(id)`
+    is `Present`". That was a trap, found by the first product built on it: `Status`
+    answers whether there is a key to *use*, and by the read rule a key that is so far
+    only in a plain `api-keys.json` is Present too. After an import that failed, nothing
+    is locked, yet `Status` said Present, and the product blanked its own copies. The
+    plain file was then the only place those keys existed.
+
+    `IsLocked(id)` is new and additive: true only when the locked file holds an entry for
+    the provider (or private id) that this Windows account can unlock to a non-empty key.
+    False for a key that is only in a plain file, an entry locked under another sign-in
+    or tampered with, a damaged or unavailable locked file, and no key. It reads the
+    locked file once and never throws. `Status`, `Get` and the rest answer exactly as
+    before. `MigrateFrom` clears nothing itself, so it needed no change beyond its
+    description.
+
 **For Michael to decide** (described, not changed)
 
 *b. Every lookup reads the locked file from disk.* `Get`, `Status`, `MissingKeyMessage`
@@ -1079,7 +1098,10 @@ watched for new files in the data folder, two spellings of one provider, a looku
 overtaken by an import, a plain file that cannot be opened), each of which fails on the
 code as it was before the review; and the replaced-key sentence (a different key: said;
 the same key: not said; two providers: both named; an unreadable locked key: not said;
-a file that cannot be removed: said once), also in every cell of the state table. Checked
+a file that cannot be removed: said once), also in every cell of the state table; and
+`IsLocked` (a plain-only key after a failed import: present to use, not locked; locked
+and readable: locked; locked under another sign-in, tampered, empty, or in a damaged
+file: not locked). Checked
 by breaking the code on purpose, six ways (a save that takes the key out of the plain
 file although locking failed; an import that deletes a file it did not understand, that
 skips the read-back, that deletes although locking failed, that does not hold the plain
