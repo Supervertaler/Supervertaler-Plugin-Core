@@ -47,12 +47,35 @@ namespace Supervertaler.Core
         public bool Failed { get; internal set; }
 
         /// <summary>
-        /// For the settings window's status line and the log, never a pop-up
-        /// (design note §7): M4 after an import, M5 when it failed, M6 when a
-        /// damaged locked file was set aside on the way; null when there was
-        /// nothing to import. Already logged.
+        /// What to tell the user, as one plain string for anything that can only
+        /// show text: <see cref="Heading"/>, then <see cref="Paragraphs"/>, a space
+        /// between each. No link, no web address, never part of a key. Null when
+        /// there was nothing to import. Already logged, with the file's path and
+        /// the number of keys.
         /// </summary>
         public string Notice { get; internal set; }
+
+        /// <summary>
+        /// The notice's first sentence, for a product that can show it in bold;
+        /// null when there is no notice, or when it is only about a damaged locked
+        /// file that was set aside.
+        /// </summary>
+        public string Heading { get; internal set; }
+
+        /// <summary>
+        /// The notice's paragraphs after the heading, in order. Empty, never null,
+        /// when there is no notice.
+        /// </summary>
+        public IReadOnlyList<string> Paragraphs { get; internal set; } = new string[0];
+
+        /// <summary>
+        /// The words of the Help link to show after the paragraphs
+        /// ("Why, and how to do it"); null when this notice has no link.
+        /// </summary>
+        public string LinkText { get; internal set; }
+
+        /// <summary>Where that link goes (<see cref="ApiKeyStore.KeysMovedHelpUrl"/>); null when this notice has no link.</summary>
+        public string LinkUrl { get; internal set; }
     }
 
     /// <summary>
@@ -150,6 +173,22 @@ namespace Supervertaler.Core
         /// that failed. Never a key. Wire it to the product's log.
         /// </summary>
         public static Action<string> Log { get; set; }
+
+        /// <summary>
+        /// The Help passage on why the keys were moved and how to replace a key at
+        /// a provider. The one place this address is written.
+        /// </summary>
+        public const string KeysMovedHelpUrl = "https://docs.supervertaler.com/api-keys#your-keys-were-moved";
+
+        /// <summary>The words of the link to <see cref="KeysMovedHelpUrl"/>.</summary>
+        public const string KeysMovedHelpLinkText = "Why, and how to do it";
+
+        /// <summary>
+        /// How the import's notices say where the keys now are. The only words in
+        /// them that are about Windows: a product on another system says its own
+        /// equivalent in their place and keeps the rest word for word.
+        /// </summary>
+        public const string LockedToSignIn = "locked to your Windows sign-in";
 
         /// <summary>The fixed line under a key box (design note §7, M3).</summary>
         public const string LockedKeyLine = "Saved on this computer only, locked to your Windows sign-in.";
@@ -676,7 +715,7 @@ namespace Supervertaler.Core
                 {
                     // Another product was importing it and has finished: nothing to do.
                     if (!File.Exists(plainPath)) return result;
-                    return Report(result, true, ImportFailedNotice(plainPath, "the file could not be opened: " + cannotOpen));
+                    return ReportNotMoved(result, plainPath, "the file could not be opened: " + cannotOpen, null);
                 }
 
                 using (held)
@@ -684,7 +723,7 @@ namespace Supervertaler.Core
                     try { ImportHeld(plainPath, held, result); }
                     catch (Exception ex)
                     {
-                        Report(result, true, ImportFailedNotice(plainPath, ex.GetType().Name + ": " + ex.Message));
+                        ReportNotMoved(result, plainPath, ex.GetType().Name + ": " + ex.Message, null);
                     }
                 }
 
@@ -713,35 +752,40 @@ namespace Supervertaler.Core
                 var why = LockAndReadBack(keys, out setAside, out var replaced);
                 if (why != null)
                 {
-                    Report(result, true, WithDamaged(ImportFailedNotice(plainPath, why), setAside));
+                    ReportNotMoved(result, plainPath, why, setAside);
                     return;
                 }
                 result.Imported = keys.Count;
                 said = ReplacedNotice(replaced);
             }
 
+            var n = keys.Count;
+            var one = n == 1;
+            var kept = (one ? "is" : "are") + " now kept on this computer, " + LockedToSignIn;
+
             if (clash != null)
             {
                 // Two spellings of one provider, two different keys. Which one the
                 // user means cannot be known here, so neither is locked and the file
                 // stays: deleting it would lose one of them without a word.
-                Report(result, true, WithDamaged(
+                Report(result, true, plainPath, setAside, n > 0,
+                    "Your API key file holds two different keys for the same provider.",
                     "The file " + plainPath + " holds two different keys for " + clash
-                    + ", so it has been left where it is and neither has been locked. Take out the one you do not use."
-                    + (keys.Count > 0
-                        ? " The other " + Count(keys.Count) + " in it " + (keys.Count == 1 ? "is" : "are") + " locked to this computer."
-                        : ""), said, setAside));
+                    + ", so it has been left where it is and neither has been moved. Take out the one you do not use."
+                    + (n > 0 ? " The other " + (one ? "key" : Number(n) + " keys") + " in it " + kept + "." : "")
+                    + said);
                 return;
             }
 
             if (!valid)
             {
-                Report(result, true, WithDamaged(
+                Report(result, true, plainPath, setAside, n > 0,
+                    "Your API key file could not be read completely.",
                     "The file " + plainPath + " is not a valid API key file, so it has been left where it is. "
-                    + (keys.Count > 0
-                        ? "The " + Count(keys.Count) + " found in it " + (keys.Count == 1 ? "is" : "are")
-                          + " locked to this computer; check the file, then delete it."
-                        : "Correct it, or delete it if you no longer need it."), said, setAside));
+                    + (n > 0
+                        ? "The " + (one ? "key" : Number(n) + " keys") + " found in it " + kept + ". Check the file, then delete it."
+                        : "Correct it, or delete it if you no longer need it.")
+                    + said);
                 return;
             }
 
@@ -752,20 +796,33 @@ namespace Supervertaler.Core
             var error = AtomicFile.DeleteOpened(held);
             if (error != 0)
             {
-                Report(result, true, WithDamaged(
-                    "Your API keys from " + plainPath + " are locked to this computer, but the file could not be removed ("
-                    + new System.ComponentModel.Win32Exception(error).Message
-                    + "). Supervertaler tries again at its next start; you can also delete the file yourself.", said, setAside));
+                Report(result, true, plainPath, setAside, n > 0,
+                    "The old API key file could not be removed.",
+                    (n > 0
+                        ? (one ? "Your key " : "Your " + Number(n) + " keys ") + kept + ", and " + (one ? "is" : "are") + " used from there. "
+                          + "The old file, which holds " + (one ? "it" : "them") + " as readable text, "
+                        : "The old file ")
+                    + "could not be removed (" + Sentence(new System.ComponentModel.Win32Exception(error).Message) + "): " + plainPath
+                    + ". Supervertaler tries again at its next start; you can also delete the file yourself."
+                    + said);
                 return;
             }
 
-            if (keys.Count > 0)
-                Report(result, false, WithDamaged(
-                    "Locked " + Count(keys.Count) + " from " + plainPath + " to this computer and removed the file. "
-                    + "If that folder was ever shared or synced, replace " + (keys.Count == 1 ? "that key" : "those keys")
-                    + " at the provider – see Help.", said, setAside));
+            if (n > 0)
+                Report(result, false, plainPath, setAside, true,
+                    one ? "New: your API key is now stored more safely." : "New: your API keys are now stored more safely.",
+                    (one
+                        ? "Until now it was also kept as readable text in your Supervertaler data folder. "
+                          + "It is now kept only on this computer, " + LockedToSignIn + ". Your key was moved"
+                        : "Until now they were also kept as readable text in your Supervertaler data folder. "
+                          + "They are now kept only on this computer, " + LockedToSignIn + ". Your " + Number(n) + " keys were moved")
+                    + " and the old file was removed. Nothing changes in how you work."
+                    + said);
             else if (setAside != null)
+            {
                 result.Notice = DamagedNotice(setAside);
+                result.Paragraphs = new[] { result.Notice };
+            }
         }
 
         /// <summary>
@@ -824,10 +881,21 @@ namespace Supervertaler.Core
             return null;
         }
 
-        /// <summary>Design note §7, M5; the reason is core's own where Windows gave none.</summary>
-        private static string ImportFailedNotice(string plainPath, string why) =>
-            "Your API keys in " + plainPath + " could not be locked to this computer (" + why
-            + "). They are still being used from that file, which has been left where it is.";
+        /// <summary>
+        /// Design note §7, M5: nothing was moved, the keys are still read from the
+        /// plain file. The reason is core's own where Windows gave none, and never
+        /// holds a key.
+        /// </summary>
+        private static PlainKeyImport ReportNotMoved(PlainKeyImport result, string plainPath, string why, string setAside) =>
+            Report(result, true, plainPath, setAside, false,
+                "Your API keys could not be moved to safer storage.",
+                "They are still kept as readable text in " + plainPath + " and are still used from there, so nothing changes for now. "
+                + "Supervertaler tries again at its next start. Reason: " + Sentence(why) + ".");
+
+        /// <summary>A reason as it sits inside a sentence: no full stop or spaces of its own at the end.</summary>
+        private static string Sentence(string reason) => (reason ?? "").Trim().TrimEnd('.').TrimEnd();
+
+        private static string Number(int n) => n.ToString(CultureInfo.InvariantCulture);
 
         /// <summary>
         /// The sentence added to an import's notice when a key from the file took
@@ -843,20 +911,38 @@ namespace Supervertaler.Core
                 : " It replaced the " + list + " keys saved on this computer with the ones from the file.";
         }
 
-        private static string WithDamaged(string notice, string said, string setAside) =>
-            WithDamaged(notice + said, setAside);
-
-        private static string WithDamaged(string notice, string setAside) =>
-            setAside == null ? notice : notice + " " + DamagedNotice(setAside);
-
         private static string Count(int keys) =>
             keys.ToString(CultureInfo.InvariantCulture) + (keys == 1 ? " API key" : " API keys");
 
-        private static PlainKeyImport Report(PlainKeyImport result, bool failed, string notice)
+        /// <summary>
+        /// Fills in the import's notice: the heading and the paragraphs separately,
+        /// for a product that can show a bold line and a real link, and
+        /// <see cref="PlainKeyImport.Notice"/> as the same words in one string.
+        /// <paramref name="wereReadable"/>: keys from the plain file are now
+        /// locked, so the advice about copies of the old file applies, with the
+        /// Help link. A damaged locked file that was set aside on the way (M6)
+        /// comes last. The file's path and the number of keys go to the log, where
+        /// the notice on screen does not need them.
+        /// </summary>
+        private static PlainKeyImport Report(PlainKeyImport result, bool failed, string plainPath, string setAside,
+            bool wereReadable, string heading, string body)
         {
+            var paragraphs = new List<string> { body };
+            if (wereReadable)
+            {
+                paragraphs.Add("If your data folder has ever been synced, shared or copied to another computer or a cloud service, "
+                    + "the old file may still exist there, so it is worth replacing "
+                    + (result.Imported == 1 ? "that key" : "those keys") + " at the provider.");
+                result.LinkText = KeysMovedHelpLinkText;
+                result.LinkUrl = KeysMovedHelpUrl;
+            }
+            if (setAside != null) paragraphs.Add(DamagedNotice(setAside));
+
             result.Failed = failed;
-            result.Notice = notice;
-            Say(notice);
+            result.Heading = heading;
+            result.Paragraphs = paragraphs;
+            result.Notice = heading + " " + string.Join(" ", paragraphs);
+            Say(result.Notice + " [file: " + plainPath + "; keys moved: " + Number(result.Imported) + "]");
             return result;
         }
 

@@ -38,13 +38,32 @@ namespace Supervertaler.Core.Tests
         private const string M2 = "Can't use your Anthropic key \u2013 it can't be read on this computer (saved under another Windows sign-in, "
                                 + "or your Windows password was reset). Paste it in again in AI Settings.";
 
-        private static string M4(int keys, string plainPath) =>
-            "Locked " + keys + (keys == 1 ? " API key" : " API keys") + " from " + plainPath + " to this computer and removed the file. "
-            + "If that folder was ever shared or synced, replace " + (keys == 1 ? "that key" : "those keys") + " at the provider \u2013 see Help.";
+        // Design note §7 as rewritten on 29 Dec 2026, every word spelt out here so
+        // that a change of wording in core cannot pass unnoticed: the other
+        // products mirror these sentences and are checked against core.
+        private const string Advice1 = "If your data folder has ever been synced, shared or copied to another computer or a cloud service, "
+                                     + "the old file may still exist there, so it is worth replacing that key at the provider.";
+        private const string AdviceN = "If your data folder has ever been synced, shared or copied to another computer or a cloud service, "
+                                     + "the old file may still exist there, so it is worth replacing those keys at the provider.";
+
+        private static string M4Heading(int keys) =>
+            keys == 1 ? "New: your API key is now stored more safely." : "New: your API keys are now stored more safely.";
+
+        private static string M4Body(int keys, string replaced = "") =>
+            (keys == 1
+                ? "Until now it was also kept as readable text in your Supervertaler data folder. "
+                  + "It is now kept only on this computer, locked to your Windows sign-in. Your key was moved and the old file was removed. "
+                : "Until now they were also kept as readable text in your Supervertaler data folder. "
+                  + "They are now kept only on this computer, locked to your Windows sign-in. Your " + keys + " keys were moved and the old file was removed. ")
+            + "Nothing changes in how you work." + replaced;
+
+        /// <summary>M4 as one string: heading, body (with the replaced-key sentence, if any), advice. The path is no longer in it.</summary>
+        private static string M4(int keys, string plainPath, string replaced = "") =>
+            M4Heading(keys) + " " + M4Body(keys, replaced) + " " + (keys == 1 ? Advice1 : AdviceN);
 
         private static string M5(string plainPath, string why) =>
-            "Your API keys in " + plainPath + " could not be locked to this computer (" + why
-            + "). They are still being used from that file, which has been left where it is.";
+            "Your API keys could not be moved to safer storage. They are still kept as readable text in " + plainPath
+            + " and are still used from there, so nothing changes for now. Supervertaler tries again at its next start. Reason: " + why + ".";
 
         private static string M6(string setAside) =>
             "The file holding your locked API keys was damaged and has been set aside as " + setAside + ". Please paste your keys in again.";
@@ -205,11 +224,13 @@ namespace Supervertaler.Core.Tests
                         if (notValid)
                         {
                             Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), where + ": a plain file that is not valid is left byte for byte");
-                            Assert.True(import.Notice.StartsWith("The file " + s.PlainPath + " is not a valid API key file, so it has been left where it is. ", StringComparison.Ordinal),
+                            Assert.True(import.Notice.StartsWith("Your API key file could not be read completely. The file " + s.PlainPath
+                                    + " is not a valid API key file, so it has been left where it is. ", StringComparison.Ordinal),
                                 where + ": and reported: " + import.Notice);
                             Assert.True(import.Notice.Contains(p == "cutShort"
-                                    ? "The 1 API key found in it is locked to this computer; check the file, then delete it."
+                                    ? "The key found in it is now kept on this computer, locked to your Windows sign-in. Check the file, then delete it."
                                     : "Correct it, or delete it if you no longer need it."), where + ": with what to do: " + import.Notice);
+                            Assert.Equal(p == "cutShort", import.LinkUrl != null, where + ": the Help link only when a key was moved");
                         }
                         else
                         {
@@ -228,15 +249,13 @@ namespace Supervertaler.Core.Tests
                             if (lockedKey == plainKey)
                                 Assert.True(KeyScene.Same(lockedBefore, s.LockedBytes()), where + ": already locked, so the locked file is not rewritten");
 
-                            var said = notValid ? null : M4(1, s.PlainPath);
-
                             // Said exactly when a key that was saved here and readable
                             // gave way to a different one: not for the same key, not
                             // for an entry this account could not unlock.
                             const string replacedSaid = " It replaced the Anthropic key saved on this computer with the one from the file.";
                             var replaces = lockedKey != null && lockedKey != plainKey;
                             Assert.Equal(replaces, import.Notice.Contains(replacedSaid), where + ": a replaced saved key is named: " + import.Notice);
-                            if (said != null && replaces) said += replacedSaid;
+                            var said = notValid ? null : M4(1, s.PlainPath, replaces ? replacedSaid : "");
                             if (l == "damaged")
                             {
                                 var aside = s.SetAside();
@@ -312,7 +331,7 @@ namespace Supervertaler.Core.Tests
                 s.WritePlain(Locked.Json("openai", "sk-test-O2"));
                 var one = ApiKeyStore.ImportPlainFile();
                 Assert.Equal(1, one.Imported, "one key imported");
-                Assert.Equal(M4(1, s.PlainPath) + " It replaced the OpenAI key saved on this computer with the one from the file.",
+                Assert.Equal(M4(1, s.PlainPath, " It replaced the OpenAI key saved on this computer with the one from the file."),
                     one.Notice, "M4, for one key, and the saved key it replaced");
                 Assert.Equal(K1, s.Unlocked("claude"), "the key the plain file lacks is kept");
                 Assert.Equal("sk-test-O2", s.Unlocked("openai"), "the key it has is replaced");
@@ -342,9 +361,9 @@ namespace Supervertaler.Core.Tests
                 var import = ApiKeyStore.ImportPlainFile();
                 Assert.True(!import.Failed, "imported: " + import.Notice);
                 Assert.Equal(2, import.Imported, "both keys");
-                Assert.Equal(M4(2, s.PlainPath) + " It replaced the Anthropic key saved on this computer with the one from the file.",
+                Assert.Equal(M4(2, s.PlainPath, " It replaced the Anthropic key saved on this computer with the one from the file."),
                     import.Notice, "M4, and the saved key the company's file replaced");
-                Assert.True(s.LoggedAny(M4(2, s.PlainPath)), "logged too");
+                Assert.True(s.LoggedAny(import.Notice + " [file: " + s.PlainPath + "; keys moved: 2]"), "logged too, with the path and the count: " + s.Log());
                 Assert.True(!s.LoggedAny(K2), "no key in the log");
                 Assert.True(!File.Exists(s.PlainPath), "the plain file is deleted");
                 Assert.Equal(0, Directory.GetFiles(Path.GetDirectoryName(s.PlainPath)).Length, "and nothing left beside it - no copy, no renamed file");
@@ -362,9 +381,10 @@ namespace Supervertaler.Core.Tests
                 Assert.Equal(1, typed.Imported, "the key is taken");
                 Assert.Equal(K1, ApiKeyStore.Get("claude"), "and used");
                 Assert.True(typed.Failed && File.ReadAllText(s.PlainPath) == slip, "the file is left as typed");
-                Assert.Equal("The file " + s.PlainPath + " is not a valid API key file, so it has been left where it is. "
-                    + "The 1 API key found in it is locked to this computer; check the file, then delete it."
-                    + " It replaced the Anthropic key saved on this computer with the one from the file.", typed.Notice,
+                Assert.Equal("Your API key file could not be read completely. The file " + s.PlainPath
+                    + " is not a valid API key file, so it has been left where it is. "
+                    + "The key found in it is now kept on this computer, locked to your Windows sign-in. Check the file, then delete it."
+                    + " It replaced the Anthropic key saved on this computer with the one from the file. " + Advice1, typed.Notice,
                     "and the user is told, also that it replaced the key saved just before");
             }
         }
@@ -389,7 +409,8 @@ namespace Supervertaler.Core.Tests
                     Assert.True(import.Failed, "reported as failed");
                     Assert.Equal(0, import.Imported, "nothing counted as imported");
                     Assert.Equal(M5(s.PlainPath, "the locked key file could not be written"), import.Notice, "M5");
-                    Assert.True(s.LoggedAny(import.Notice), "logged");
+                    Assert.True(s.LoggedAny(import.Notice + " [file: " + s.PlainPath + "; keys moved: 0]"), "logged");
+                    Assert.True(import.LinkUrl == null && import.LinkText == null, "no Help link: nothing was moved");
                     Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), "the plain file is left byte for byte");
                     Assert.Equal(K1, ApiKeyStore.Get("claude"), "its key is still read from it, even now");
                     Assert.Equal("sk-test-O1", LlmClient.ResolveApiKey("openai", null, Place, out var problem), "and reaches an action");
@@ -524,9 +545,15 @@ namespace Supervertaler.Core.Tests
                     var import = ApiKeyStore.ImportPlainFile();
                     Assert.True(import.Failed, "reported: the file is still there");
                     Assert.Equal(2, import.Imported, "but both keys are locked");
-                    Assert.True(import.Notice.StartsWith("Your API keys from " + s.PlainPath + " are locked to this computer, but the file could not be removed (", StringComparison.Ordinal)
-                        && import.Notice.EndsWith("). Supervertaler tries again at its next start; you can also delete the file yourself.", StringComparison.Ordinal),
-                        "the user is told which file, and what happens next: " + import.Notice);
+                    Assert.Equal("The old API key file could not be removed.", import.Heading, "the heading");
+                    Assert.Equal(2, import.Paragraphs.Count, "what happened, then the advice");
+                    Assert.True(import.Paragraphs[0].StartsWith("Your 2 keys are now kept on this computer, locked to your Windows sign-in, and are used from there. "
+                            + "The old file, which holds them as readable text, could not be removed (", StringComparison.Ordinal)
+                        && import.Paragraphs[0].EndsWith("): " + s.PlainPath + ". Supervertaler tries again at its next start; you can also delete the file yourself.", StringComparison.Ordinal),
+                        "the user is told which file, and what happens next: " + import.Paragraphs[0]);
+                    Assert.True(!import.Paragraphs[0].Contains(".)") && !import.Paragraphs[0].Contains(". )"), "Windows' reason sits in the sentence without its own full stop: " + import.Paragraphs[0]);
+                    Assert.Equal(AdviceN, import.Paragraphs[1], "the keys were readable in that file, so the advice applies");
+                    Assert.Equal(ApiKeyStore.KeysMovedHelpUrl, import.LinkUrl, "with the Help link");
                     Assert.True(KeyScene.Same(plainBefore, s.PlainBytes()), "the file is as it was");
                     Assert.Equal(K1, s.Unlocked("claude"), "claude locked");
                     Assert.Equal("sk-test-O1", s.Unlocked("openai"), "openai locked");
@@ -573,7 +600,8 @@ namespace Supervertaler.Core.Tests
                 {
                     var import = ApiKeyStore.ImportPlainFile();
                     Assert.True(import.Failed && import.Imported == 0, "nothing imported");
-                    Assert.True(import.Notice.StartsWith("Your API keys in " + s.PlainPath + " could not be locked to this computer (the file could not be opened: ", StringComparison.Ordinal),
+                    Assert.True(import.Notice.StartsWith(M5(s.PlainPath, "the file could not be opened: ").Replace(": .", ": "), StringComparison.Ordinal)
+                        && import.Notice.EndsWith(".", StringComparison.Ordinal) && !import.Notice.EndsWith("..", StringComparison.Ordinal),
                         "M5, with why: " + import.Notice);
                     Assert.True(KeyScene.Same(lockedBefore, s.LockedBytes()), "the locked file untouched");
                     Assert.Equal(K1, ApiKeyStore.Get("claude"), "the locked key still reads");
@@ -767,9 +795,12 @@ namespace Supervertaler.Core.Tests
 
                 var import = ApiKeyStore.ImportPlainFile();
                 Assert.True(import.Failed, "reported");
-                Assert.Equal("The file " + s.PlainPath + " holds two different keys for Anthropic (written as \"anthropic\" and \"claude\"), "
-                    + "so it has been left where it is and neither has been locked. Take out the one you do not use. "
-                    + "The other 1 API key in it is locked to this computer.", import.Notice, "naming the file, the provider and both spellings");
+                Assert.Equal("Your API key file holds two different keys for the same provider. "
+                    + "The file " + s.PlainPath + " holds two different keys for Anthropic (written as \"anthropic\" and \"claude\"), "
+                    + "so it has been left where it is and neither has been moved. Take out the one you do not use. "
+                    + "The other key in it is now kept on this computer, locked to your Windows sign-in. " + Advice1,
+                    import.Notice, "naming the file, the provider and both spellings");
+                Assert.Equal(ApiKeyStore.KeysMovedHelpUrl, import.LinkUrl, "one key was moved, so the Help link is there");
                 Assert.True(KeyScene.Same(before, s.PlainBytes()), "the file is left byte for byte");
                 Assert.Equal(1, import.Imported, "one key imported");
                 Assert.Equal("sk-test-O1", s.Unlocked("openai"), "the key that is not in doubt is locked");
@@ -790,6 +821,7 @@ namespace Supervertaler.Core.Tests
                 Assert.True(import.Failed && import.Imported == 0 && File.Exists(s.PlainPath), "the same name in another case, two keys: kept");
                 Assert.True(import.Notice.Contains("(written as \"OpenAI\" and \"openai\")") && !import.Notice.Contains("The other"),
                     "both spellings named, and no other keys claimed: " + import.Notice);
+                Assert.True(import.Paragraphs.Count == 1 && import.LinkUrl == null, "nothing was moved: no advice, no link");
             }
 
             using (var s = new KeyScene())
@@ -880,7 +912,8 @@ namespace Supervertaler.Core.Tests
                 s.WriteLocked(Locked.Json("claude", Locked.Lock(K1), "openai", Locked.Lock("sk-test-O1")));
                 s.WritePlain(Locked.Json("claude", K2, "openai", "sk-test-O1", "gemini", "AIza-test-G1"));
                 var import = ApiKeyStore.ImportPlainFile();
-                Assert.Equal(M4(3, s.PlainPath) + one, import.Notice, "M4, then which saved key was replaced - not the unchanged one, not the new one");
+                Assert.Equal(M4(3, s.PlainPath, one), import.Notice, "M4, with which saved key was replaced - not the unchanged one, not the new one");
+                Assert.Equal(M4Body(3, one), import.Paragraphs[0], "the sentence follows the body, before the advice");
                 Assert.True(!import.Failed && import.Imported == 3, "the import itself is as before");
                 Assert.Equal(K2, ApiKeyStore.Get("claude"), "the file's key won");
                 Assert.True(!s.LoggedAny(K1) && !s.LoggedAny(K2), "no key in the log");
@@ -897,7 +930,7 @@ namespace Supervertaler.Core.Tests
             {
                 s.WriteLocked(Locked.Json("openai", Locked.Lock("sk-test-O1"), "claude", Locked.Lock(K1), "deepl", Locked.Lock("deepl-test-D1")));
                 s.WritePlain(Locked.Json("openai", "sk-test-O2", "anthropic", K2, "deepl", "deepl-test-D1"));
-                Assert.Equal(M4(3, s.PlainPath) + " It replaced the Anthropic and OpenAI keys saved on this computer with the ones from the file.",
+                Assert.Equal(M4(3, s.PlainPath, " It replaced the Anthropic and OpenAI keys saved on this computer with the ones from the file."),
                     ApiKeyStore.ImportPlainFile().Notice, "each replaced provider is named");
             }
 
@@ -917,7 +950,7 @@ namespace Supervertaler.Core.Tests
                 try
                 {
                     var first = ApiKeyStore.ImportPlainFile();
-                    Assert.True(first.Failed && first.Notice.Contains("but the file could not be removed (") && first.Notice.EndsWith(one, StringComparison.Ordinal),
+                    Assert.True(first.Failed && first.Heading == "The old API key file could not be removed." && first.Paragraphs[0].EndsWith(one, StringComparison.Ordinal),
                         "said after the could-not-remove notice too: " + first.Notice);
                     Assert.True(!ApiKeyStore.ImportPlainFile().Notice.Contains("It replaced"), "and not again at the next start, when the key is already the file's");
                 }
@@ -1035,9 +1068,91 @@ namespace Supervertaler.Core.Tests
             {
                 s.WriteLocked(Locked.Json("openai", Locked.Lock("sk-test-O1"), "claude", Locked.Lock(K1), "gemini", Locked.Lock("AIza-test-G1")));
                 s.WritePlain(Locked.Json("openai", "sk-test-O2", "gemini", "AIza-test-G2", "anthropic", K2));
-                Assert.True(ApiKeyStore.ImportPlainFile().Notice.EndsWith(
+                Assert.True(ApiKeyStore.ImportPlainFile().Paragraphs[0].EndsWith(
                     " It replaced the " + ApiKeyStore.ProviderNames(new[] { "gemini", "openai", "claude" }) + " keys saved on this computer with the ones from the file.",
                     StringComparison.Ordinal), "the replaced-key sentence uses the same list");
+            }
+        }
+
+        /// <summary>
+        /// The import's notice, as approved on 29 Dec 2026: it says first that
+        /// something new happened and what, then why a key might be worth replacing,
+        /// with a link to the Help passage. A product gets the parts separately -
+        /// heading, paragraphs, link words, link address - and the same words as one
+        /// plain string, which has no link, no address, no file path and no "see
+        /// Help". The path and the count are in the log.
+        /// </summary>
+        public static void TheImportNotice_ComesInParts_AndAsOnePlainString()
+        {
+            Assert.Equal("https://docs.supervertaler.com/api-keys#your-keys-were-moved", ApiKeyStore.KeysMovedHelpUrl, "the one address");
+            Assert.Equal("Why, and how to do it", ApiKeyStore.KeysMovedHelpLinkText, "the link's words");
+            Assert.Equal("locked to your Windows sign-in", ApiKeyStore.LockedToSignIn, "the only words about Windows");
+
+            using (var s = new KeyScene())   // eight keys
+            {
+                s.WritePlain(Locked.Json("claude", K1, "openai", "sk-test-O1", "gemini", "AIza-test-G1", "grok", "xai-test-X1",
+                    "mistral", "mistral-test-M1", "deepseek", "sk-test-DS1", "openrouter", "sk-or-test-R1", "deepl", "deepl-test-D1"));
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(!import.Failed && import.Imported == 8, "eight keys moved");
+                Assert.Equal("New: your API keys are now stored more safely.", import.Heading, "the heading");
+                Assert.Equal(2, import.Paragraphs.Count, "two paragraphs");
+                Assert.Equal("Until now they were also kept as readable text in your Supervertaler data folder. "
+                    + "They are now kept only on this computer, locked to your Windows sign-in. "
+                    + "Your 8 keys were moved and the old file was removed. Nothing changes in how you work.", import.Paragraphs[0], "what changed");
+                Assert.Equal("If your data folder has ever been synced, shared or copied to another computer or a cloud service, "
+                    + "the old file may still exist there, so it is worth replacing those keys at the provider.", import.Paragraphs[1], "why a key might be worth replacing");
+                Assert.Equal("Why, and how to do it", import.LinkText, "the link's words");
+                Assert.Equal(ApiKeyStore.KeysMovedHelpUrl, import.LinkUrl, "and where it goes");
+                Assert.Equal(import.Heading + " " + import.Paragraphs[0] + " " + import.Paragraphs[1], import.Notice, "the plain string is the same words, a space between");
+                Assert.True(!import.Notice.Contains("Help") && !import.Notice.Contains("http") && !import.Notice.Contains(s.PlainPath) && !import.Notice.Contains(s.Dir),
+                    "with no \"see Help\", no address and no file path: " + import.Notice);
+                Assert.True(s.LoggedAny(import.Notice + " [file: " + s.PlainPath + "; keys moved: 8]"), "the log keeps the path and the count: " + s.Log());
+                foreach (var key in new[] { K1, "sk-test-O1", "AIza-test-G1", "xai-test-X1", "mistral-test-M1", "sk-test-DS1", "sk-or-test-R1", "deepl-test-D1" })
+                    Assert.True(!s.LoggedAny(key) && !import.Notice.Contains(key), "no key in the notice or the log");
+            }
+
+            using (var s = new KeyScene())   // one key: singular throughout
+            {
+                s.WritePlain(Locked.Json("claude", K1));
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.Equal("New: your API key is now stored more safely.", import.Heading, "one key: the heading");
+                Assert.Equal("Until now it was also kept as readable text in your Supervertaler data folder. "
+                    + "It is now kept only on this computer, locked to your Windows sign-in. "
+                    + "Your key was moved and the old file was removed. Nothing changes in how you work.", import.Paragraphs[0], "one key: what changed");
+                Assert.Equal("If your data folder has ever been synced, shared or copied to another computer or a cloud service, "
+                    + "the old file may still exist there, so it is worth replacing that key at the provider.", import.Paragraphs[1], "one key: the advice");
+                Assert.Equal(M4(1, s.PlainPath), import.Notice, "and as one string");
+            }
+
+            using (var s = new KeyScene())   // nothing to import: no notice, no parts
+            {
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.True(import.Notice == null && import.Heading == null && import.LinkText == null && import.LinkUrl == null, "nothing to say");
+                Assert.True(import.Paragraphs != null && import.Paragraphs.Count == 0, "and the paragraphs are empty, not null");
+            }
+
+            using (var s = new KeyScene())   // a damaged locked file set aside on the way: M6 is the last paragraph
+            {
+                s.WriteLockedBytes(DamagedLockedFile());
+                s.WritePlain(Locked.Json("claude", K1));
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.Equal(3, import.Paragraphs.Count, "what changed, the advice, the damaged file");
+                Assert.Equal(M6(s.SetAside()[0]), import.Paragraphs[2], "M6 last");
+                Assert.Equal(M4(1, s.PlainPath) + " " + M6(s.SetAside()[0]), import.Notice, "and at the end of the plain string");
+            }
+
+            using (var s = new KeyScene())   // the import failed: a problem, no "New:", no link
+            {
+                s.WritePlain(Locked.Json("claude", K1));
+                using (new FileStream(s.PlainPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    var import = ApiKeyStore.ImportPlainFile();
+                    Assert.Equal("Your API keys could not be moved to safer storage.", import.Heading, "the heading says what went wrong");
+                    Assert.Equal(1, import.Paragraphs.Count, "one paragraph");
+                    Assert.True(import.Paragraphs[0].StartsWith("They are still kept as readable text in " + s.PlainPath + " and are still used from there, so nothing changes for now. "
+                        + "Supervertaler tries again at its next start. Reason: the file could not be opened: ", StringComparison.Ordinal), "what it means, where the file is, and why: " + import.Paragraphs[0]);
+                    Assert.True(import.LinkText == null && import.LinkUrl == null, "no link: no key was moved");
+                }
             }
         }
 

@@ -570,16 +570,26 @@ server until it is entered again.
 
 (Mac: "Saved in your Mac's Keychain.")
 
-**M4 – after an import** (once, in the settings window's status line and the log, never
-a pop-up – with a product still at step 1 it can recur):
-> Locked 2 API keys from D:\Supervertaler\settings\api-keys.json to this computer and
-> removed the file. If that folder was ever shared or synced, replace those keys at the
-> provider – see Help.
+**M4 – after an import** (once, in the settings window and the log, never a pop-up – with
+a product still at step 1 it can recur). Rewritten on 29 Dec 2026 after the first test
+by hand: a user does not know a new system was introduced, so the notice says that
+first, and what it means, before it suggests replacing a key. Final wording, approved by
+Michael, with every other outcome of the import in the same voice, in §13 point 21. In
+short:
+> **New: your API keys are now stored more safely.**
+> Until now they were also kept as readable text in your Supervertaler data folder. They
+> are now kept only on this computer, locked to your Windows sign-in. Your 8 keys were
+> moved and the old file was removed. Nothing changes in how you work.
+>
+> If your data folder has ever been synced, shared or copied to another computer or a
+> cloud service, the old file may still exist there, so it is worth replacing those keys
+> at the provider. [Why, and how to do it](https://docs.supervertaler.com/api-keys#your-keys-were-moved)
 
 **M5 – an import that failed:**
-> Your API keys in D:\Supervertaler\settings\api-keys.json could not be locked to this
-> computer (Windows said: <reason>). They are still being used from that file, which has
-> been left where it is.
+> **Your API keys could not be moved to safer storage.**
+> They are still kept as readable text in D:\Supervertaler\settings\api-keys.json and are
+> still used from there, so nothing changes for now. Supervertaler tries again at its
+> next start. Reason: <reason>.
 
 **M6 – a damaged locked file:**
 > The file holding your locked API keys was damaged and has been set aside as
@@ -1085,6 +1095,105 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     "Google" alone is Google Translate, never Gemini. The longer labels of
     `LlmModels.GetProviderDisplayName` ("Claude (Anthropic)", "Gemini (Google)") remain
     what a list or a menu of providers shows; they are not for sentences about a key.
+
+**The import's notices, rewritten (29 Dec 2026)**
+
+21. **Every outcome of the import now says first what happened, in the user's terms, and
+    comes in parts.** `PlainKeyImport` has, besides `Notice`: `Heading` (one sentence, for
+    bold), `Paragraphs` (in order; empty, never null), `LinkText` and `LinkUrl` (null
+    when the notice has no link). `Notice` is the same words as one plain string –
+    heading, then the paragraphs, a space between – with no link, no web address and no
+    "see Help". The address is written once, in `ApiKeyStore.KeysMovedHelpUrl`; the
+    link's words are `ApiKeyStore.KeysMovedHelpLinkText`. The log line is the notice
+    followed by ` [file: <path>; keys moved: <n>]`.
+
+    The only words about Windows are "locked to your Windows sign-in"
+    (`ApiKeyStore.LockedToSignIn`). A product on another system puts its own equivalent
+    in their place and keeps the rest word for word.
+
+    Wording A is Michael's, approved as written. B to E and the singular forms follow it
+    and are still to be put to him.
+
+    **A – keys moved, old file removed** (not a failure; link shown)
+
+    - Heading: "New: your API keys are now stored more safely."
+    - Paragraph 1: "Until now they were also kept as readable text in your Supervertaler data
+      folder. They are now kept only on this computer, locked to your Windows sign-in. Your 8
+      keys were moved and the old file was removed. Nothing changes in how you work."
+    - Paragraph 2 (the advice): "If your data folder has ever been synced, shared or copied to
+      another computer or a cloud service, the old file may still exist there, so it is worth
+      replacing those keys at the provider."
+    - Link: "Why, and how to do it" to
+      `https://docs.supervertaler.com/api-keys#your-keys-were-moved`
+
+    With one key, singular throughout:
+
+    - Heading: "New: your API key is now stored more safely."
+    - Paragraph 1: "Until now it was also kept as readable text in your Supervertaler data
+      folder. It is now kept only on this computer, locked to your Windows sign-in. Your key
+      was moved and the old file was removed. Nothing changes in how you work."
+    - Paragraph 2: "…so it is worth replacing that key at the provider."
+
+    **B – keys moved, but the old file could not be removed** (failure; link shown)
+
+    - Heading: "The old API key file could not be removed."
+    - Paragraph 1: "Your 2 keys are now kept on this computer, locked to your Windows sign-in,
+      and are used from there. The old file, which holds them as readable text, could not be
+      removed (<Windows' reason>): <path>. Supervertaler tries again at its next start; you
+      can also delete the file yourself."
+      One key: "Your key is now kept on this computer, locked to your Windows sign-in, and is
+      used from there. The old file, which holds it as readable text, could not be removed
+      (…): <path>. …"
+    - Paragraph 2: the advice, as in A.
+
+    **C – not a valid key file** (failure; file left as it is)
+
+    - Heading: "Your API key file could not be read completely."
+    - Paragraph 1, keys could be made out: "The file <path> is not a valid API key file, so
+      it has been left where it is. The 2 keys found in it are now kept on this computer,
+      locked to your Windows sign-in. Check the file, then delete it." (one key: "The key
+      found in it is now kept on this computer, …")
+      Then the advice and the link.
+    - Paragraph 1, no key could be made out: "The file <path> is not a valid API key file, so
+      it has been left where it is. Correct it, or delete it if you no longer need it." No
+      advice, no link.
+
+    **D – two different keys for one provider** (failure; file left as it is)
+
+    - Heading: "Your API key file holds two different keys for the same provider."
+    - Paragraph 1: "The file <path> holds two different keys for Anthropic (written as
+      "anthropic" and "claude"), so it has been left where it is and neither has been moved.
+      Take out the one you do not use. The other 2 keys in it are now kept on this computer,
+      locked to your Windows sign-in." (one other key: "The other key in it is now kept …";
+      no other key: the sentence is left out, and so are the advice and the link.)
+    - Then, when other keys were moved, the advice and the link.
+
+    **E – nothing could be moved** (M5; failure; no link)
+
+    - Heading: "Your API keys could not be moved to safer storage."
+    - Paragraph 1: "They are still kept as readable text in <path> and are still used from
+      there, so nothing changes for now. Supervertaler tries again at its next start. Reason:
+      <reason>." The reasons are core's own: "the locked key file could not be written", "the
+      file could not be opened: <what Windows said>", "Windows would not lock 2 API keys",
+      "the Anthropic key did not read back from the locked key file".
+
+    **Added to paragraph 1 of A, B, C or D when it applies** (unchanged): " It replaced the
+    Anthropic key saved on this computer with the one from the file." / " It replaced the
+    Anthropic and OpenAI keys saved on this computer with the ones from the file."
+
+    **Last paragraph of any of them when a damaged locked file was set aside on the way**
+    (M6, unchanged): "The file holding your locked API keys was damaged and has been set
+    aside as <path>. Please paste your keys in again."
+
+    Rules: the "New:" heading is only on A, the one that is about the change; B to E are
+    about a problem and say so first. The advice and the link appear exactly when at least
+    one key was moved out of a readable file. The file's path is not in A at all; in B to E
+    it stays, because the user is asked to do something with that file. "See Help" is gone
+    from every key notice. No notice and no log line holds any part of a key.
+
+    Superseded by this point: the wordings quoted in points 3, 5, 7, 8 and 15 above, and
+    in point 18 the notice that the replaced-key sentence was shown after. What those
+    points say happens is unchanged; only the words are.
 
 **For Michael to decide** (described, not changed)
 
