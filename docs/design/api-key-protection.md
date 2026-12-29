@@ -996,45 +996,44 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     Anthropic key can't be read just now – the API key file <path> could not be read
     (…)." A key the locked file holds is read all the same.
 
+**Decided by Michael (29 Dec 2026): a plain file's key still wins, and the import says so**
+
+18. **A plain file always wins over a key that is already locked, however old the file
+    is.** That is §5's rule: whoever puts an `api-keys.json` in the data folder means it
+    to be used, which is how a company hands out a new key and how a product still at
+    step 1 saves. There is no check of which is newer. In a synced folder that can bring
+    an old key back: a key is replaced in the settings on this computer, and later an old
+    `api-keys.json` returns to the data folder (the other laptop was offline and still
+    had it, the sync tool restores an earlier version, a backup is put back). At the next
+    start the import locks the old file's key over the new one, the key box shows the old
+    key and the provider refuses it.
+
+    Put to Michael with four alternatives (leave it; say so; fill gaps only; compare
+    ages), he chose **"say so"**. The rule stays. When an import replaces a key that was
+    already locked on this computer, and readable, with a **different** one, the notice
+    ends with one more sentence naming the provider:
+
+    > Locked 1 API key from <path> to this computer and removed the file. If that folder
+    > was ever shared or synced, replace that key at the provider – see Help. **It
+    > replaced the Anthropic key saved on this computer with the one from the file.**
+
+    With several: "It replaced the Anthropic and OpenAI keys saved on this computer with
+    the ones from the file." (three or more: "the Anthropic, Gemini and OpenAI keys", in
+    alphabetical order). The sentence follows whichever notice the import gives once the
+    keys are locked – M4, "…but the file could not be removed…", "…is not a valid API key
+    file…", the two-spellings notice – and comes before M6. It is not said when the file's
+    key is the one already locked, when the provider had no key, or when the locked entry
+    could not be unlocked by this account (that was no key the user had here; the wording
+    for it is unchanged). A plain file that cannot be removed says it once: at the next
+    start the locked key is already the file's. Provider names only, never any part of a
+    key, in the notice and in the log.
+
+    Not changed: a save that locked the new key but could not take the old one out of a
+    plain file is still only logged ("the next start puts the older one back"); the next
+    start's import then says which key it replaced. The alternatives not taken – fill
+    gaps only, compare ages – stay available if a stale file ever turns up in practice.
+
 **For Michael to decide** (described, not changed)
-
-*a. A plain file always wins over a key that is already locked, however old the file
-is.* That is §5's rule: whoever puts an `api-keys.json` in the data folder means it to
-be used, which is how a company hands out a new key and how a product still at step 1
-saves. There is no check of which is newer. In a synced folder this can go wrong:
-
-- You replace a key in the settings on this computer. It is locked here; no plain file
-  exists any more.
-- Later an old `api-keys.json` comes back into the data folder: the other laptop was
-  offline and still had it, Synology Drive restores an earlier version, or a backup is
-  put back.
-- At the next start the import locks the old file's keys over the new ones and deletes
-  the file. What you see: the usual notice "Locked 1 API key from <path> to this computer
-  and removed the file…", the key box shows the old key, and the provider refuses it
-  (after 29 Dec: a key that was deleted at the provider). You paste the new key in again.
-  Nothing says that an older key replaced a newer one.
-
-The same happens in one smaller case: a save that locked the new key but could not take
-the old one out of a plain file (logged as "the next start puts the older one back").
-
-The simplest alternatives, cheapest first:
-
-1. **Leave it.** Once every computer that shares the folder has run step 2 once, no
-   plain file exists anywhere, and only a restore brings one back.
-2. **Say so.** Keep the rule, but when an import replaces a key that was already locked
-   with a different one, say it in the notice: "…replaced the Anthropic key saved on
-   this computer with the one from the file." Wording only; you would know at once what
-   happened and which key to paste again.
-3. **Fill gaps only.** A provider that already has a readable locked key keeps it; the
-   file's different key is not taken and the file is kept and reported. Safe against
-   stale files, but a key file can then no longer replace a key (the company route), and
-   a save by a product still at step 1 would be ignored.
-4. **Compare ages.** Record when each locked key was saved and take a plain key only if
-   the file was changed later. It catches most stale files, but it adds a date to the
-   locked file's format (three languages share it), depends on the two laptops' clocks,
-   and a restore can stamp an old file with today's date.
-
-Recommended: 2 now, and 4 only if a stale file ever turns up in practice.
 
 *b. Every lookup reads the locked file from disk.* `Get`, `Status`, `MissingKeyMessage`
 and `UnreadableKeyNote` each open and parse the locked file again; nothing is cached, on
@@ -1078,7 +1077,9 @@ once; a writer and an importer each killed twenty-five times at a random moment;
 six tests of the review (a file delivered during an import and during a save, a save
 watched for new files in the data folder, two spellings of one provider, a lookup
 overtaken by an import, a plain file that cannot be opened), each of which fails on the
-code as it was before the review. Checked
+code as it was before the review; and the replaced-key sentence (a different key: said;
+the same key: not said; two providers: both named; an unreadable locked key: not said;
+a file that cannot be removed: said once), also in every cell of the state table. Checked
 by breaking the code on purpose, six ways (a save that takes the key out of the plain
 file although locking failed; an import that deletes a file it did not understand, that
 skips the read-back, that deletes although locking failed, that does not hold the plain

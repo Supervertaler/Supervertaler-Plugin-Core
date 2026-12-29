@@ -229,6 +229,14 @@ namespace Supervertaler.Core.Tests
                                 Assert.True(KeyScene.Same(lockedBefore, s.LockedBytes()), where + ": already locked, so the locked file is not rewritten");
 
                             var said = notValid ? null : M4(1, s.PlainPath);
+
+                            // Said exactly when a key that was saved here and readable
+                            // gave way to a different one: not for the same key, not
+                            // for an entry this account could not unlock.
+                            const string replacedSaid = " It replaced the Anthropic key saved on this computer with the one from the file.";
+                            var replaces = lockedKey != null && lockedKey != plainKey;
+                            Assert.Equal(replaces, import.Notice.Contains(replacedSaid), where + ": a replaced saved key is named: " + import.Notice);
+                            if (said != null && replaces) said += replacedSaid;
                             if (l == "damaged")
                             {
                                 var aside = s.SetAside();
@@ -304,7 +312,8 @@ namespace Supervertaler.Core.Tests
                 s.WritePlain(Locked.Json("openai", "sk-test-O2"));
                 var one = ApiKeyStore.ImportPlainFile();
                 Assert.Equal(1, one.Imported, "one key imported");
-                Assert.Equal(M4(1, s.PlainPath), one.Notice, "M4, for one key");
+                Assert.Equal(M4(1, s.PlainPath) + " It replaced the OpenAI key saved on this computer with the one from the file.",
+                    one.Notice, "M4, for one key, and the saved key it replaced");
                 Assert.Equal(K1, s.Unlocked("claude"), "the key the plain file lacks is kept");
                 Assert.Equal("sk-test-O2", s.Unlocked("openai"), "the key it has is replaced");
                 Assert.Equal("deepl-test-D1", s.Unlocked("deepl"), "Sidekick's key kept");
@@ -333,7 +342,8 @@ namespace Supervertaler.Core.Tests
                 var import = ApiKeyStore.ImportPlainFile();
                 Assert.True(!import.Failed, "imported: " + import.Notice);
                 Assert.Equal(2, import.Imported, "both keys");
-                Assert.Equal(M4(2, s.PlainPath), import.Notice, "M4");
+                Assert.Equal(M4(2, s.PlainPath) + " It replaced the Anthropic key saved on this computer with the one from the file.",
+                    import.Notice, "M4, and the saved key the company's file replaced");
                 Assert.True(s.LoggedAny(M4(2, s.PlainPath)), "logged too");
                 Assert.True(!s.LoggedAny(K2), "no key in the log");
                 Assert.True(!File.Exists(s.PlainPath), "the plain file is deleted");
@@ -353,7 +363,9 @@ namespace Supervertaler.Core.Tests
                 Assert.Equal(K1, ApiKeyStore.Get("claude"), "and used");
                 Assert.True(typed.Failed && File.ReadAllText(s.PlainPath) == slip, "the file is left as typed");
                 Assert.Equal("The file " + s.PlainPath + " is not a valid API key file, so it has been left where it is. "
-                    + "The 1 API key found in it is locked to this computer; check the file, then delete it.", typed.Notice, "and the user is told");
+                    + "The 1 API key found in it is locked to this computer; check the file, then delete it."
+                    + " It replaced the Anthropic key saved on this computer with the one from the file.", typed.Notice,
+                    "and the user is told, also that it replaced the key saved just before");
             }
         }
 
@@ -848,6 +860,68 @@ namespace Supervertaler.Core.Tests
             using (var s = new KeyScene())
             {
                 Assert.Equal(ApiKeyStatus.Absent, ApiKeyStore.Status("claude"), "with no plain file at all, no key is still simply no key");
+            }
+        }
+
+        /// <summary>
+        /// A plain file's key wins over one already locked (§5), also when the
+        /// file is the older of the two - brought back by a sync tool or a restore.
+        /// So the import says when it replaced a key that was saved and readable
+        /// here with a different one, naming each provider and never a key. The
+        /// same key again, a provider that had none, and a locked key this account
+        /// could not unlock are not "replaced a saved key".
+        /// </summary>
+        public static void AnImportThatReplacesASavedKey_SaysWhichProviders()
+        {
+            const string one = " It replaced the Anthropic key saved on this computer with the one from the file.";
+
+            using (var s = new KeyScene())   // a different value: said
+            {
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1), "openai", Locked.Lock("sk-test-O1")));
+                s.WritePlain(Locked.Json("claude", K2, "openai", "sk-test-O1", "gemini", "AIza-test-G1"));
+                var import = ApiKeyStore.ImportPlainFile();
+                Assert.Equal(M4(3, s.PlainPath) + one, import.Notice, "M4, then which saved key was replaced - not the unchanged one, not the new one");
+                Assert.True(!import.Failed && import.Imported == 3, "the import itself is as before");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "the file's key won");
+                Assert.True(!s.LoggedAny(K1) && !s.LoggedAny(K2), "no key in the log");
+            }
+
+            using (var s = new KeyScene())   // the same value: not said
+            {
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1)));
+                s.WritePlain(Locked.Json("claude", " " + K1 + " "));
+                Assert.Equal(M4(1, s.PlainPath), ApiKeyStore.ImportPlainFile().Notice, "the same key again is not a replacement");
+            }
+
+            using (var s = new KeyScene())   // two providers: both named
+            {
+                s.WriteLocked(Locked.Json("openai", Locked.Lock("sk-test-O1"), "claude", Locked.Lock(K1), "deepl", Locked.Lock("deepl-test-D1")));
+                s.WritePlain(Locked.Json("openai", "sk-test-O2", "anthropic", K2, "deepl", "deepl-test-D1"));
+                Assert.Equal(M4(3, s.PlainPath) + " It replaced the Anthropic and OpenAI keys saved on this computer with the ones from the file.",
+                    ApiKeyStore.ImportPlainFile().Notice, "each replaced provider is named");
+            }
+
+            using (var s = new KeyScene())   // a locked key this account could not unlock: not said
+            {
+                s.WriteLocked(Locked.Json("claude", Locked.LockedElsewhere(K1)));
+                s.WritePlain(Locked.Json("claude", K2));
+                Assert.Equal(M4(1, s.PlainPath), ApiKeyStore.ImportPlainFile().Notice, "an unreadable entry was no key the user had here");
+                Assert.Equal(K2, ApiKeyStore.Get("claude"), "it is replaced all the same");
+            }
+
+            using (var s = new KeyScene())   // the file cannot be removed: still said, once
+            {
+                s.WriteLocked(Locked.Json("claude", Locked.Lock(K1)));
+                s.WritePlain(Locked.Json("claude", K2));
+                File.SetAttributes(s.PlainPath, FileAttributes.ReadOnly);
+                try
+                {
+                    var first = ApiKeyStore.ImportPlainFile();
+                    Assert.True(first.Failed && first.Notice.Contains("but the file could not be removed (") && first.Notice.EndsWith(one, StringComparison.Ordinal),
+                        "said after the could-not-remove notice too: " + first.Notice);
+                    Assert.True(!ApiKeyStore.ImportPlainFile().Notice.Contains("It replaced"), "and not again at the next start, when the key is already the file's");
+                }
+                finally { File.SetAttributes(s.PlainPath, FileAttributes.Normal); }
             }
         }
 

@@ -669,15 +669,17 @@ namespace Supervertaler.Core
                 if (!string.IsNullOrWhiteSpace(entry.Value)) keys[entry.Key] = entry.Value.Trim();
 
             string setAside = null;
+            var said = "";   // which keys already saved here the file's keys replaced
             if (keys.Count > 0)
             {
-                var why = LockAndReadBack(keys, out setAside);
+                var why = LockAndReadBack(keys, out setAside, out var replaced);
                 if (why != null)
                 {
                     Report(result, true, WithDamaged(ImportFailedNotice(plainPath, why), setAside));
                     return;
                 }
                 result.Imported = keys.Count;
+                said = ReplacedNotice(replaced);
             }
 
             if (clash != null)
@@ -690,7 +692,7 @@ namespace Supervertaler.Core
                     + ", so it has been left where it is and neither has been locked. Take out the one you do not use."
                     + (keys.Count > 0
                         ? " The other " + Count(keys.Count) + " in it " + (keys.Count == 1 ? "is" : "are") + " locked to this computer."
-                        : ""), setAside));
+                        : ""), said, setAside));
                 return;
             }
 
@@ -701,7 +703,7 @@ namespace Supervertaler.Core
                     + (keys.Count > 0
                         ? "The " + Count(keys.Count) + " found in it " + (keys.Count == 1 ? "is" : "are")
                           + " locked to this computer; check the file, then delete it."
-                        : "Correct it, or delete it if you no longer need it."), setAside));
+                        : "Correct it, or delete it if you no longer need it."), said, setAside));
                 return;
             }
 
@@ -715,7 +717,7 @@ namespace Supervertaler.Core
                 Report(result, true, WithDamaged(
                     "Your API keys from " + plainPath + " are locked to this computer, but the file could not be removed ("
                     + new System.ComponentModel.Win32Exception(error).Message
-                    + "). Supervertaler tries again at its next start; you can also delete the file yourself.", setAside));
+                    + "). Supervertaler tries again at its next start; you can also delete the file yourself.", said, setAside));
                 return;
             }
 
@@ -723,7 +725,7 @@ namespace Supervertaler.Core
                 Report(result, false, WithDamaged(
                     "Locked " + Count(keys.Count) + " from " + plainPath + " to this computer and removed the file. "
                     + "If that folder was ever shared or synced, replace " + (keys.Count == 1 ? "that key" : "those keys")
-                    + " at the provider – see Help.", setAside));
+                    + " at the provider – see Help.", said, setAside));
             else if (setAside != null)
                 result.Notice = DamagedNotice(setAside);
         }
@@ -733,25 +735,32 @@ namespace Supervertaler.Core
         /// and unlocks each one. Null when every key came back as it went in;
         /// otherwise why not, for M5. Never a key in the reason.
         /// </summary>
-        private static string LockAndReadBack(Dictionary<string, string> keys, out string setAside)
+        private static string LockAndReadBack(Dictionary<string, string> keys, out string setAside, out List<string> replaced)
         {
             var refused = 0;
+            // Providers whose key was already locked here, readable, and different:
+            // the file's key wins (§5), and the user is told. An entry this account
+            // could not unlock was no key the user had, so it does not count.
+            var over = new List<string>();
             var written = UpdateLocked(map =>
             {
                 refused = 0;
+                over.Clear();   // the write may be tried more than once
                 var changed = false;
                 foreach (var entry in keys)
                 {
-                    if (map.TryGetValue(entry.Key, out var blob)
-                        && DpapiSecret.TryUnprotect(blob, out var have, out _) && have == entry.Value)
-                        continue;
+                    var had = map.TryGetValue(entry.Key, out var blob)
+                        && DpapiSecret.TryUnprotect(blob, out var have, out _) ? have : null;
+                    if (had == entry.Value) continue;
                     var sealedKey = DpapiSecret.Protect(entry.Value);
                     if (sealedKey.Length == 0) { refused++; continue; }
                     map[entry.Key] = sealedKey;
                     changed = true;
+                    if (!string.IsNullOrWhiteSpace(had)) over.Add(NameOf(entry.Key));
                 }
                 return changed;
             }, out setAside);
+            replaced = over;
 
             if (written == null) return "the locked key file could not be written";
             if (refused > 0) return "Windows would not lock " + Count(refused);
@@ -781,6 +790,26 @@ namespace Supervertaler.Core
         private static string ImportFailedNotice(string plainPath, string why) =>
             "Your API keys in " + plainPath + " could not be locked to this computer (" + why
             + "). They are still being used from that file, which has been left where it is.";
+
+        /// <summary>
+        /// The sentence added to an import's notice when a key from the file took
+        /// the place of a different one already saved on this computer; empty when
+        /// none did. Provider names only, never any part of a key.
+        /// </summary>
+        private static string ReplacedNotice(List<string> names)
+        {
+            if (names == null || names.Count == 0) return "";
+            names.Sort(StringComparer.OrdinalIgnoreCase);
+            var list = names.Count == 1
+                ? names[0]
+                : string.Join(", ", names.GetRange(0, names.Count - 1)) + " and " + names[names.Count - 1];
+            return names.Count == 1
+                ? " It replaced the " + list + " key saved on this computer with the one from the file."
+                : " It replaced the " + list + " keys saved on this computer with the ones from the file.";
+        }
+
+        private static string WithDamaged(string notice, string said, string setAside) =>
+            WithDamaged(notice + said, setAside);
 
         private static string WithDamaged(string notice, string setAside) =>
             setAside == null ? notice : notice + " " + DamagedNotice(setAside);
