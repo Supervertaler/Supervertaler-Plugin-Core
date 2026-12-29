@@ -837,10 +837,7 @@ namespace Supervertaler.Core
         private static string ReplacedNotice(List<string> names)
         {
             if (names == null || names.Count == 0) return "";
-            names.Sort(StringComparer.OrdinalIgnoreCase);
-            var list = names.Count == 1
-                ? names[0]
-                : string.Join(", ", names.GetRange(0, names.Count - 1)) + " and " + names[names.Count - 1];
+            var list = JoinNames(names);
             return names.Count == 1
                 ? " It replaced the " + list + " key saved on this computer with the one from the file."
                 : " It replaced the " + list + " keys saved on this computer with the ones from the file.";
@@ -1323,7 +1320,51 @@ namespace Supervertaler.Core
             }
         }
 
-        /// <summary>The name a user knows a provider by; for a private id, the profile's own name.</summary>
+        /// <summary>
+        /// The short name a user knows a provider by, as every sentence core writes
+        /// about a key uses it - "Anthropic", "OpenAI", "Gemini", "xAI" - and as a
+        /// product should use it in its own sentences about a key, so that all of
+        /// them say the same. Takes a provider id or any of its other names
+        /// ("anthropic", "xai", any case). For a private id
+        /// (<see cref="PrivateId"/>) it is the profile's own name, as the user typed
+        /// it. An id core does not know comes back as it is stored: trimmed, in
+        /// lower case. Nothing, or blank: an empty string.
+        ///
+        /// <para>Not the label of a provider in a list or a menu, which says more
+        /// ("Claude (Anthropic)"): that is <c>LlmModels.GetProviderDisplayName</c>.</para>
+        /// </summary>
+        public static string ProviderName(string providerKey)
+            => string.IsNullOrWhiteSpace(providerKey) ? "" : NameOf(Id(providerKey.Trim()));
+
+        /// <summary>
+        /// Several providers' names (<see cref="ProviderName"/>) as they are written
+        /// in a sentence: "Anthropic", "Anthropic and OpenAI", "Anthropic, Gemini and
+        /// OpenAI". In alphabetical order whatever order they were given in, each
+        /// provider once however many of its names were given, blanks left out. An
+        /// empty string for none.
+        /// </summary>
+        public static string ProviderNames(IEnumerable<string> providerKeys)
+        {
+            var names = new List<string>();
+            if (providerKeys != null)
+                foreach (var providerKey in providerKeys)
+                {
+                    var name = ProviderName(providerKey);
+                    if (name.Length > 0 && !names.Contains(name)) names.Add(name);
+                }
+            return JoinNames(names);
+        }
+
+        /// <summary>"A", "A and B", "A, B and C", alphabetical. Sorts the list it is given.</summary>
+        private static string JoinNames(List<string> names)
+        {
+            names.Sort(StringComparer.OrdinalIgnoreCase);
+            return names.Count < 2
+                ? (names.Count == 0 ? "" : names[0])
+                : string.Join(", ", names.GetRange(0, names.Count - 1)) + " and " + names[names.Count - 1];
+        }
+
+        /// <summary>The name a user knows a provider by; for a private id, the profile's own name. Takes an id as <see cref="Id"/> gives it.</summary>
         private static string NameOf(string providerKey)
         {
             if (IsPrivate(providerKey))
@@ -1341,6 +1382,7 @@ namespace Supervertaler.Core
                 case LlmModels.ProviderMistral: return "Mistral";
                 case LlmModels.ProviderDeepSeek: return "DeepSeek";
                 case LlmModels.ProviderCustomOpenAi: return "Custom OpenAI";
+                case LlmModels.ProviderOllama: return "Ollama";   // has no key; here so the name is the same everywhere
                 case MachineTranslation.DeepL:
                 case MachineTranslation.Google:
                 case MachineTranslation.Microsoft: return MachineTranslation.DisplayName(providerKey);

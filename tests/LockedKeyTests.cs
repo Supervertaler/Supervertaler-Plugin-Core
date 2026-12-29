@@ -988,6 +988,60 @@ namespace Supervertaler.Core.Tests
         }
 
         /// <summary>
+        /// One authority for what a provider is called in a sentence about its key.
+        /// Every product builds "Your Anthropic key could not be saved…" from this,
+        /// so the names are spelt out here one by one, and checked against the name
+        /// core's own notices use.
+        /// </summary>
+        public static void ProviderName_IsTheNameCoresOwnNoticesUse()
+        {
+            var names = new[]
+            {
+                "claude", "Anthropic", "openai", "OpenAI", "gemini", "Gemini", "grok", "xAI",
+                "mistral", "Mistral", "deepseek", "DeepSeek", "openrouter", "OpenRouter",
+                "custom_openai", "Custom OpenAI", "ollama", "Ollama",
+                "deepl", "DeepL", "google", "Google Translate", "microsoft", "Microsoft Translator",
+            };
+            for (int i = 0; i < names.Length; i += 2)
+            {
+                Assert.Equal(names[i + 1], ApiKeyStore.ProviderName(names[i]), "the name for " + names[i]);
+                Assert.Equal(names[i + 1], ApiKeyStore.ProviderName("  " + names[i].ToUpperInvariant() + " "), "in any case, with spaces round it");
+                Assert.Equal("No API key set for " + names[i + 1] + ". Add one in " + Place + ".", ApiKeyStore.NoKeyMessage(names[i], Place),
+                    "and it is the name core's own sentence uses for " + names[i]);
+            }
+
+            Assert.Equal("Anthropic", ApiKeyStore.ProviderName("anthropic"), "another name for Claude");
+            Assert.Equal("xAI", ApiKeyStore.ProviderName("xai"), "another name for Grok");
+            Assert.Equal("xAI", ApiKeyStore.ProviderName("X.AI"), "and another");
+            Assert.Equal("Custom OpenAI", ApiKeyStore.ProviderName("custom"), "another name for the custom server");
+
+            Assert.Equal("Acme server", ApiKeyStore.ProviderName(ApiKeyStore.PrivateId("trados", "custom_openai", "Acme server")), "a private id: the profile's own name, as typed");
+            Assert.Equal("Acme: EU", ApiKeyStore.ProviderName("memoq:custom_openai:Acme: EU"), "also when that name has a colon in it");
+            Assert.Equal("trados:odd", ApiKeyStore.ProviderName("trados:odd"), "a private id without a name: as it is");
+            Assert.Equal("someservice", ApiKeyStore.ProviderName(" SomeService "), "an id core does not know: as it is stored, trimmed and in lower case");
+            Assert.Equal("", ApiKeyStore.ProviderName(null), "nothing");
+            Assert.Equal("", ApiKeyStore.ProviderName("  "), "blank");
+
+            Assert.Equal("", ApiKeyStore.ProviderNames(null), "no providers");
+            Assert.Equal("", ApiKeyStore.ProviderNames(new[] { "", null, " " }), "only blanks");
+            Assert.Equal("Anthropic", ApiKeyStore.ProviderNames(new[] { "claude" }), "one");
+            Assert.Equal("Anthropic and OpenAI", ApiKeyStore.ProviderNames(new[] { "openai", "claude" }), "two, alphabetical");
+            Assert.Equal("Anthropic, Gemini and OpenAI", ApiKeyStore.ProviderNames(new[] { "openai", "gemini", "anthropic" }), "three");
+            Assert.Equal("Anthropic, DeepL, Gemini and xAI", ApiKeyStore.ProviderNames(new List<string> { "xai", "DEEPL", "claude", "gemini" }), "four; upper and lower case sort together");
+            Assert.Equal("Anthropic and OpenAI", ApiKeyStore.ProviderNames(new[] { "claude", "openai", "anthropic", "", "Claude" }), "a provider given under two names is named once, blanks left out");
+
+            // The sentence that was already joining names still reads the same.
+            using (var s = new KeyScene())
+            {
+                s.WriteLocked(Locked.Json("openai", Locked.Lock("sk-test-O1"), "claude", Locked.Lock(K1), "gemini", Locked.Lock("AIza-test-G1")));
+                s.WritePlain(Locked.Json("openai", "sk-test-O2", "gemini", "AIza-test-G2", "anthropic", K2));
+                Assert.True(ApiKeyStore.ImportPlainFile().Notice.EndsWith(
+                    " It replaced the " + ApiKeyStore.ProviderNames(new[] { "gemini", "openai", "claude" }) + " keys saved on this computer with the ones from the file.",
+                    StringComparison.Ordinal), "the replaced-key sentence uses the same list");
+            }
+        }
+
+        /// <summary>
         /// Design note §8, test 6: a truncated locked file is damaged - every key in it
         /// unreadable, with a message naming the file - and at the next write it is
         /// set aside, byte for byte, never overwritten, and reported with M6.

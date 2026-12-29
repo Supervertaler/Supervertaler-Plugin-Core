@@ -1052,6 +1052,40 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     before. `MigrateFrom` clears nothing itself, so it needed no change beyond its
     description.
 
+**One name per provider in every sentence about a key (29 Dec 2026)**
+
+20. **`ApiKeyStore.ProviderName(id)` is the one authority for what a provider is called
+    in a sentence about its key**, in core's notices and in every product's. Michael
+    decided that all products say "Your Anthropic key could not be saved, so the key used
+    before is still in use."; two products had built it from their own labels and said
+    "Claude (Anthropic)" and, for Gemini, "Google". The names:
+
+    | Id (other names accepted) | Name |
+    |---|---|
+    | `claude` (`anthropic`) | Anthropic |
+    | `openai` | OpenAI |
+    | `gemini` | Gemini |
+    | `grok` (`xai`, `x.ai`) | xAI |
+    | `mistral` | Mistral |
+    | `deepseek` | DeepSeek |
+    | `openrouter` | OpenRouter |
+    | `custom_openai` (`custom`) | Custom OpenAI |
+    | `ollama` | Ollama |
+    | `deepl` | DeepL |
+    | `google` | Google Translate |
+    | `microsoft` | Microsoft Translator |
+
+    Any case, spaces ignored. A private id (`trados:custom_openai:Acme server`) gives the
+    profile's own name, "Acme server". An id core does not know comes back trimmed and in
+    lower case; nothing or blank gives an empty string. `ProviderNames(ids)` gives the
+    list as a sentence writes it – "Anthropic", "Anthropic and OpenAI", "Anthropic,
+    Gemini and OpenAI" – alphabetical, each provider once. Both are additive; the names
+    in core's existing notices are unchanged.
+
+    "Google" alone is Google Translate, never Gemini. The longer labels of
+    `LlmModels.GetProviderDisplayName` ("Claude (Anthropic)", "Gemini (Google)") remain
+    what a list or a menu of providers shows; they are not for sentences about a key.
+
 **For Michael to decide** (described, not changed)
 
 *b. Every lookup reads the locked file from disk.* `Get`, `Status`, `MissingKeyMessage`
