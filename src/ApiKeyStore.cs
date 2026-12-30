@@ -803,7 +803,7 @@ namespace Supervertaler.Core
 
             var n = keys.Count;
             var one = n == 1;
-            var kept = (one ? "is" : "are") + " now kept on this computer, " + LockedToSignIn;
+            var kept = (one ? "is" : "are") + " now kept on this computer, encrypted and " + LockedToSignIn;
 
             if (clash != null)
             {

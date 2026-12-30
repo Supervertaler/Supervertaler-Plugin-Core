@@ -228,7 +228,7 @@ namespace Supervertaler.Core.Tests
                                     + " is not a valid API key file, so it has been left where it is. ", StringComparison.Ordinal),
                                 where + ": and reported: " + import.Notice);
                             Assert.True(import.Notice.Contains(p == "cutShort"
-                                    ? "The key found in it is now kept on this computer, locked to your Windows sign-in. Check the file, then delete it."
+                                    ? "The key found in it is now kept on this computer, encrypted and locked to your Windows sign-in. Check the file, then delete it."
                                     : "Correct it, or delete it if you no longer need it."), where + ": with what to do: " + import.Notice);
                             Assert.Equal(p == "cutShort", import.LinkUrl != null, where + ": the Help link only when a key was moved");
                         }
@@ -383,7 +383,7 @@ namespace Supervertaler.Core.Tests
                 Assert.True(typed.Failed && File.ReadAllText(s.PlainPath) == slip, "the file is left as typed");
                 Assert.Equal("Your API key file could not be read completely. The file " + s.PlainPath
                     + " is not a valid API key file, so it has been left where it is. "
-                    + "The key found in it is now kept on this computer, locked to your Windows sign-in. Check the file, then delete it."
+                    + "The key found in it is now kept on this computer, encrypted and locked to your Windows sign-in. Check the file, then delete it."
                     + " It replaced the Anthropic key saved on this computer with the one from the file. " + Advice1, typed.Notice,
                     "and the user is told, also that it replaced the key saved just before");
             }
@@ -547,7 +547,7 @@ namespace Supervertaler.Core.Tests
                     Assert.Equal(2, import.Imported, "but both keys are locked");
                     Assert.Equal("The old API key file could not be removed.", import.Heading, "the heading");
                     Assert.Equal(2, import.Paragraphs.Count, "what happened, then the advice");
-                    Assert.True(import.Paragraphs[0].StartsWith("Your 2 keys are now kept on this computer, locked to your Windows sign-in, and are used from there. "
+                    Assert.True(import.Paragraphs[0].StartsWith("Your 2 keys are now kept on this computer, encrypted and locked to your Windows sign-in, and are used from there. "
                             + "The old file, which holds them as readable text, could not be removed (", StringComparison.Ordinal)
                         && import.Paragraphs[0].EndsWith("): " + s.PlainPath + ". Supervertaler tries again at its next start; you can also delete the file yourself.", StringComparison.Ordinal),
                         "the user is told which file, and what happens next: " + import.Paragraphs[0]);
@@ -798,7 +798,7 @@ namespace Supervertaler.Core.Tests
                 Assert.Equal("Your API key file holds two different keys for the same provider. "
                     + "The file " + s.PlainPath + " holds two different keys for Anthropic (written as \"anthropic\" and \"claude\"), "
                     + "so it has been left where it is and neither has been moved. Take out the one you do not use. "
-                    + "The other key in it is now kept on this computer, locked to your Windows sign-in. " + Advice1,
+                    + "The other key in it is now kept on this computer, encrypted and locked to your Windows sign-in. " + Advice1,
                     import.Notice, "naming the file, the provider and both spellings");
                 Assert.Equal(ApiKeyStore.KeysMovedHelpUrl, import.LinkUrl, "one key was moved, so the Help link is there");
                 Assert.True(KeyScene.Same(before, s.PlainBytes()), "the file is left byte for byte");

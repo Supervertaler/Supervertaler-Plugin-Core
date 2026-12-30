@@ -1140,11 +1140,11 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     **B – keys moved, but the old file could not be removed** (failure; link shown)
 
     - Heading: "The old API key file could not be removed."
-    - Paragraph 1: "Your 2 keys are now kept on this computer, locked to your Windows sign-in,
+    - Paragraph 1: "Your 2 keys are now kept on this computer, encrypted and locked to your Windows sign-in,
       and are used from there. The old file, which holds them as readable text, could not be
       removed (<Windows' reason>): <path>. Supervertaler tries again at its next start; you
       can also delete the file yourself."
-      One key: "Your key is now kept on this computer, locked to your Windows sign-in, and is
+      One key: "Your key is now kept on this computer, encrypted and locked to your Windows sign-in, and is
       used from there. The old file, which holds it as readable text, could not be removed
       (…): <path>. …"
     - Paragraph 2: the advice, as in A.
@@ -1154,7 +1154,7 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     - Heading: "Your API key file could not be read completely."
     - Paragraph 1, keys could be made out: "The file <path> is not a valid API key file, so
       it has been left where it is. The 2 keys found in it are now kept on this computer,
-      locked to your Windows sign-in. Check the file, then delete it." (one key: "The key
+      encrypted and locked to your Windows sign-in. Check the file, then delete it." (one key: "The key
       found in it is now kept on this computer, …")
       Then the advice and the link.
     - Paragraph 1, no key could be made out: "The file <path> is not a valid API key file, so
@@ -1167,7 +1167,7 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     - Paragraph 1: "The file <path> holds two different keys for Anthropic (written as
       "anthropic" and "claude"), so it has been left where it is and neither has been moved.
       Take out the one you do not use. The other 2 keys in it are now kept on this computer,
-      locked to your Windows sign-in." (one other key: "The other key in it is now kept …";
+      encrypted and locked to your Windows sign-in." (one other key: "The other key in it is now kept …";
       no other key: the sentence is left out, and so are the advice and the link.)
     - Then, when other keys were moved, the advice and the link.
 
@@ -1369,6 +1369,29 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     been brought up to date. `ApiKeyStore.LockedToSignIn` is unchanged ("locked to your
     Windows sign-in"), because the other notices and the line under a key field still
     use it without "encrypted"; those are listed in the hand-over note for a decision.
+
+**"Encrypted and locked" in the problem notices too (30 Dec 2026)**
+
+25. Approved by Michael on 30 Dec 2026, after point 24: the notices about a file that was
+    not removed say it as well. Only these words are added; the rest of each notice is
+    as it was, and the sentences quoted in the points above have been brought up to date.
+
+    - **B, the file is kept** (a company's shared key file, or it could not be removed):
+      "Your 2 keys are now kept on this computer, encrypted and locked to your Windows
+      sign-in, and are used from there." One key: "Your key is now kept on this computer,
+      encrypted and locked to your Windows sign-in, and is used from there."
+    - **C and D, the file is left to be checked:** "The key found in it is now kept on this
+      computer, encrypted and locked to your Windows sign-in." Several: "The 2 keys found in
+      it are now kept on this computer, encrypted and locked to your Windows sign-in."
+    - **E, two different keys for one provider:** "The other key in it is now kept on this
+      computer, encrypted and locked to your Windows sign-in." Several: "The other 2 keys in
+      it are now kept on this computer, encrypted and locked to your Windows sign-in."
+
+    Not changed, on purpose: the line under a key field (`ApiKeyStore.LockedKeyLine`,
+    "Saved on this computer only, locked to your Windows sign-in."), the "saved under
+    another Windows sign-in" messages, and `ApiKeyStore.LockedToSignIn` itself. Every
+    notice now says "encrypted and" before that constant; the line under a key field
+    does not.
 
 **For Michael to decide** (described, not changed)
 
