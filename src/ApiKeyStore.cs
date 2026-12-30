@@ -1016,7 +1016,7 @@ namespace Supervertaler.Core
 
             return (one ? "Until now it was also kept as readable text " : "Until now they were also kept as readable text ")
                 + InOrder(where) + ". "
-                + (one ? "It is now kept only on this computer, " : "They are now kept only on this computer, ") + LockedToSignIn + ". "
+                + (one ? "It is now kept only on this computer, " : "They are now kept only on this computer, ") + "encrypted and " + LockedToSignIn + ". "
                 + (one ? "Your key was moved" : "Your " + Number(n) + " keys were moved") + " and " + removed
                 + ". Nothing changes in how you work." + said;
         }

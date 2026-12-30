@@ -578,7 +578,7 @@ Michael, with every other outcome of the import in the same voice, in §13 point
 short:
 > **New: your API keys are now stored more safely.**
 > Until now they were also kept as readable text in your Supervertaler data folder. They
-> are now kept only on this computer, locked to your Windows sign-in. Your 8 keys were
+> are now kept only on this computer, encrypted and locked to your Windows sign-in. Your 8 keys were
 > moved and the old file was removed. Nothing changes in how you work.
 >
 > If your data folder has ever been synced, shared or copied to another computer or a
@@ -1121,7 +1121,7 @@ core is working on the old one" is an ordinary event, not a theoretical one.
 
     - Heading: "New: your API keys are now stored more safely."
     - Paragraph 1: "Until now they were also kept as readable text in your Supervertaler data
-      folder. They are now kept only on this computer, locked to your Windows sign-in. Your 8
+      folder. They are now kept only on this computer, encrypted and locked to your Windows sign-in. Your 8
       keys were moved and the old file was removed. Nothing changes in how you work."
     - Paragraph 2 (the advice): "If your data folder has ever been synced, shared or copied to
       another computer or a cloud service, the old file may still exist there, so it is worth
@@ -1133,7 +1133,7 @@ core is working on the old one" is an ordinary event, not a theoretical one.
 
     - Heading: "New: your API key is now stored more safely."
     - Paragraph 1: "Until now it was also kept as readable text in your Supervertaler data
-      folder. It is now kept only on this computer, locked to your Windows sign-in. Your key
+      folder. It is now kept only on this computer, encrypted and locked to your Windows sign-in. Your key
       was moved and the old file was removed. Nothing changes in how you work."
     - Paragraph 2: "…so it is worth replacing that key at the provider."
 
@@ -1293,9 +1293,9 @@ core is working on the old one" is an ordinary event, not a theoretical one.
     - Heading, unchanged: "New: your API keys are now stored more safely." (one key: "New:
       your API key is now stored more safely.")
     - Paragraph 1: "Until now they were also kept as readable text <WHERE>. They are now
-      kept only on this computer, locked to your Windows sign-in. Your N keys were moved and
+      kept only on this computer, encrypted and locked to your Windows sign-in. Your N keys were moved and
       <REMOVED>. Nothing changes in how you work." One key: "Until now it was also kept as
-      readable text <WHERE>. It is now kept only on this computer, locked to your Windows
+      readable text <WHERE>. It is now kept only on this computer, encrypted and locked to your Windows
       sign-in. Your key was moved and <REMOVED>. Nothing changes in how you work."
     - <WHERE>: the places' words, each once, always in this order – data folder, Sidekick,
       memoQ – joined as "A", "A and B", "A, B and C". `shared` and `data` are the same
@@ -1318,7 +1318,7 @@ core is working on the old one" is an ordinary event, not a theoretical one.
 
     1. `shared` only – Michael's approved text, unchanged: "Until now they were also kept as
        readable text in your Supervertaler data folder. They are now kept only on this
-       computer, locked to your Windows sign-in. Your 3 keys were moved and the old file was
+       computer, encrypted and locked to your Windows sign-in. Your 3 keys were moved and the old file was
        removed. Nothing changes in how you work." / "If your data folder has ever been
        synced, shared or copied to another computer or a cloud service, the old file may
        still exist there, so it is worth replacing those keys at the provider."
@@ -1327,14 +1327,14 @@ core is working on the old one" is an ordinary event, not a theoretical one.
        synced, shared or copied to another computer or a cloud service, the old copies may
        still exist there, so it is worth replacing those keys at the provider."
     3. `sidekick` only: "Until now they were also kept as readable text in Sidekick's own
-       folder. They are now kept only on this computer, locked to your Windows sign-in. Your
+       folder. They are now kept only on this computer, encrypted and locked to your Windows sign-in. Your
        3 keys were moved and the old copies were removed. Nothing changes in how you work." /
        "If that folder has ever been synced, shared or copied to another computer or a cloud
        service, the old copies may still exist there, so it is worth replacing those keys at
        the provider."
     4. `memoq` only: "Until now they were also kept as readable text in the settings of
        Supervertaler for memoQ on this computer. They are now kept only on this computer,
-       locked to your Windows sign-in. Your 3 keys were moved and the old copies were
+       encrypted and locked to your Windows sign-in. Your 3 keys were moved and the old copies were
        removed. Nothing changes in how you work." No second paragraph, no link.
     5. data folder (`shared` or `data`) + `sidekick`: "…in your Supervertaler data folder and
        in Sidekick's own folder. … the old copies were removed. …" / "If either folder has
@@ -1352,11 +1352,23 @@ core is working on the old one" is an ordinary event, not a theoretical one.
        still exist there, …"
 
     One key, Sidekick only, as the model for every singular: "Until now it was also kept as
-    readable text in Sidekick's own folder. It is now kept only on this computer, locked to
+    readable text in Sidekick's own folder. It is now kept only on this computer, encrypted and locked to
     your Windows sign-in. Your key was moved and the old copy was removed. Nothing changes in
     how you work." / "If that folder has ever been synced, shared or copied to another
     computer or a cloud service, the old copy may still exist there, so it is worth replacing
     that key at the provider."
+
+**"Encrypted and locked" (30 Dec 2026)**
+
+24. Approved by Michael on 30 Dec 2026: in paragraph 1 of the "keys were moved" notice,
+    "They are now kept only on this computer, locked to your Windows sign-in." becomes
+    "They are now kept only on this computer, encrypted and locked to your Windows
+    sign-in." (one key: "It is now kept only on this computer, encrypted and locked to
+    your Windows sign-in."). It applies to every places wording; nothing else in the
+    notice changes. The sentences quoted in points 20 to 23 and in section 7 above have
+    been brought up to date. `ApiKeyStore.LockedToSignIn` is unchanged ("locked to your
+    Windows sign-in"), because the other notices and the line under a key field still
+    use it without "encrypted"; those are listed in the hand-over note for a decision.
 
 **For Michael to decide** (described, not changed)
 

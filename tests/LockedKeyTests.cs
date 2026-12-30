@@ -52,9 +52,9 @@ namespace Supervertaler.Core.Tests
         private static string M4Body(int keys, string replaced = "") =>
             (keys == 1
                 ? "Until now it was also kept as readable text in your Supervertaler data folder. "
-                  + "It is now kept only on this computer, locked to your Windows sign-in. Your key was moved and the old file was removed. "
+                  + "It is now kept only on this computer, encrypted and locked to your Windows sign-in. Your key was moved and the old file was removed. "
                 : "Until now they were also kept as readable text in your Supervertaler data folder. "
-                  + "They are now kept only on this computer, locked to your Windows sign-in. Your " + keys + " keys were moved and the old file was removed. ")
+                  + "They are now kept only on this computer, encrypted and locked to your Windows sign-in. Your " + keys + " keys were moved and the old file was removed. ")
             + "Nothing changes in how you work." + replaced;
 
         /// <summary>M4 as one string: heading, body (with the replaced-key sentence, if any), advice. The path is no longer in it.</summary>
@@ -1097,7 +1097,7 @@ namespace Supervertaler.Core.Tests
                 Assert.Equal("New: your API keys are now stored more safely.", import.Heading, "the heading");
                 Assert.Equal(2, import.Paragraphs.Count, "two paragraphs");
                 Assert.Equal("Until now they were also kept as readable text in your Supervertaler data folder. "
-                    + "They are now kept only on this computer, locked to your Windows sign-in. "
+                    + "They are now kept only on this computer, encrypted and locked to your Windows sign-in. "
                     + "Your 8 keys were moved and the old file was removed. Nothing changes in how you work.", import.Paragraphs[0], "what changed");
                 Assert.Equal("If your data folder has ever been synced, shared or copied to another computer or a cloud service, "
                     + "the old file may still exist there, so it is worth replacing those keys at the provider.", import.Paragraphs[1], "why a key might be worth replacing");
@@ -1117,7 +1117,7 @@ namespace Supervertaler.Core.Tests
                 var import = ApiKeyStore.ImportPlainFile();
                 Assert.Equal("New: your API key is now stored more safely.", import.Heading, "one key: the heading");
                 Assert.Equal("Until now it was also kept as readable text in your Supervertaler data folder. "
-                    + "It is now kept only on this computer, locked to your Windows sign-in. "
+                    + "It is now kept only on this computer, encrypted and locked to your Windows sign-in. "
                     + "Your key was moved and the old file was removed. Nothing changes in how you work.", import.Paragraphs[0], "one key: what changed");
                 Assert.Equal("If your data folder has ever been synced, shared or copied to another computer or a cloud service, "
                     + "the old file may still exist there, so it is worth replacing that key at the provider.", import.Paragraphs[1], "one key: the advice");
@@ -1424,7 +1424,7 @@ namespace Supervertaler.Core.Tests
         /// </summary>
         public static void TheMovedNotice_SaysWhereTheKeysWereKept()
         {
-            const string locked = "They are now kept only on this computer, locked to your Windows sign-in. ";
+            const string locked = "They are now kept only on this computer, encrypted and locked to your Windows sign-in. ";
             const string nothing = "Nothing changes in how you work.";
             const string synced = " has ever been synced, shared or copied to another computer or a cloud service, ";
             const string dataFolder = "in your Supervertaler data folder";
@@ -1493,7 +1493,7 @@ namespace Supervertaler.Core.Tests
             // One key: singular throughout.
             var one = After(KeyPlace.SidekickFolder, new[] { "claude" });
             Assert.Equal("New: your API key is now stored more safely.", one.Heading, "one key: the heading");
-            Assert.Equal("Until now it was also kept as readable text in Sidekick's own folder. It is now kept only on this computer, locked to your Windows sign-in. "
+            Assert.Equal("Until now it was also kept as readable text in Sidekick's own folder. It is now kept only on this computer, encrypted and locked to your Windows sign-in. "
                 + "Your key was moved and the old copy was removed. Nothing changes in how you work.", one.Paragraphs[0], "one key: what changed");
             Assert.Equal("If that folder" + synced + "the old copy may still exist there, so it is worth replacing that key at the provider.", one.Paragraphs[1], "one key: the advice");
 
@@ -1522,7 +1522,7 @@ namespace Supervertaler.Core.Tests
                 var pending = ApiKeyStore.PendingMovedNotice();
                 Assert.Equal(3, pending.Imported, "claude, openai, gemini");
                 Assert.Equal("Until now they were also kept as readable text in your Supervertaler data folder and in Sidekick's own folder. "
-                    + "They are now kept only on this computer, locked to your Windows sign-in. Your 3 keys were moved and the old copies were removed. "
+                    + "They are now kept only on this computer, encrypted and locked to your Windows sign-in. Your 3 keys were moved and the old copies were removed. "
                     + "Nothing changes in how you work. It replaced the Anthropic key saved on this computer with the one from the file.",
                     pending.Paragraphs[0], "both places, and the replaced key still named");
                 Assert.Equal("If either folder has ever been synced, shared or copied to another computer or a cloud service, "
