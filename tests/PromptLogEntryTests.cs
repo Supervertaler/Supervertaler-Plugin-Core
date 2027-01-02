@@ -24,6 +24,13 @@ namespace Supervertaler.Core.Tests
             Assert.Equal("FuzzyFixer", new PromptLogEntry { Feature = PromptLogFeature.FuzzyFixer }.FeatureLabel, "FuzzyFixer card header");
         }
 
+        public static void SuggestTerms_IsNamedAsItsMenuEntry()
+        {
+            Assert.Equal("Suggest terms", new PromptLogEntry { Feature = PromptLogFeature.SuggestTerms }.FeatureLabel, "card header");
+            // The usage ledger and the team's CSV files store this name.
+            Assert.Equal("SuggestTerms", PromptLogFeature.SuggestTerms.ToString(), "task in the usage ledger");
+        }
+
         public static void TheMemoryBankSelection_IsNamedAsSuperMemory()
         {
             var e = new PromptLogEntry { Feature = PromptLogFeature.SuperMemory, PromptName = "Memory bank selection" };

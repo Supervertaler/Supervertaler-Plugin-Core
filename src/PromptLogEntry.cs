@@ -31,7 +31,11 @@ namespace Supervertaler.Core.Models
         /// <summary>Revise (Trados Batch Operations): a request proposing
         /// changes to existing translations from the translator's prompt.
         /// Added last, as FuzzyFixer was.</summary>
-        Revise
+        Revise,
+        /// <summary>Suggest terms (Trados, Ctrl+Alt+A): the request that lists
+        /// the term pairs of one segment for the termbase. Added last, as
+        /// Revise was.</summary>
+        SuggestTerms
     }
 
     /// <summary>
@@ -129,6 +133,7 @@ namespace Supervertaler.Core.Models
                     case PromptLogFeature.FigureAnalysis: baseLabel = "Figure analysis"; break;
                     case PromptLogFeature.FuzzyFixer: baseLabel = "FuzzyFixer"; break;
                     case PromptLogFeature.Revise: baseLabel = "Revise"; break;
+                    case PromptLogFeature.SuggestTerms: baseLabel = "Suggest terms"; break;
                     default: baseLabel = "Unknown"; break;
                 }
 
